@@ -1,0 +1,12 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# Generated output directories
+trip-coloring-book/
+trip-coloring-book-*/
+
+# Test artifacts
+dragon.png
+output.png
