@@ -115,7 +115,7 @@ def _find_digits(
 
 
 def build_puzzle(seed: int) -> Puzzle:
-    """Build one deterministic puzzle from an integer seed."""
+    """Build a deterministic puzzle with no repeated unordered symbol pair."""
 
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("puzzle seed must be an integer")

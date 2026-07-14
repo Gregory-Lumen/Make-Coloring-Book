@@ -92,6 +92,23 @@ class PuzzleTests(unittest.TestCase):
         self.assertEqual(set(occurrences.values()), {3})
         self.assertEqual(len(pairs), 90)
 
+    def test_repeated_unordered_pair_is_rejected(self) -> None:
+        puzzle = build_puzzle(42)
+        repeated_pair = puzzle.locks[0].symbols[:2]
+        duplicate = Lock(
+            symbols=(*repeated_pair, puzzle.locks[1].symbols[2]),
+            code=puzzle.locks[1].code,
+        )
+        malformed = Puzzle(
+            seed=puzzle.seed,
+            locks=(puzzle.locks[0], duplicate, *puzzle.locks[2:]),
+            symbol_digits=puzzle.symbol_digits,
+        )
+        with self.assertRaisesRegex(
+            PuzzleInvariantError, "unordered symbol pair repeats"
+        ):
+            validate_puzzle(malformed)
+
     def test_models_are_frozen_and_digit_map_is_immutable(self) -> None:
         puzzle = build_puzzle(42)
         with self.assertRaises(TypeError):
@@ -125,6 +142,12 @@ class StorageTests(unittest.TestCase):
             / "puzzle.json"
         )
         self.assertEqual(tracked.read_text(encoding="utf-8"), serialize_puzzle(build_puzzle(42)))
+        pairs = {
+            frozenset(pair)
+            for lock in load_puzzle(tracked).locks
+            for pair in combinations(lock.symbols, 2)
+        }
+        self.assertEqual(len(pairs), 90)
 
     def test_canonical_round_trip_and_explicit_overwrite(self) -> None:
         puzzle = build_puzzle(42)

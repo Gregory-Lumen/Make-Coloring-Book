@@ -11,8 +11,6 @@ from typing import BinaryIO, TypeAlias
 from fpdf import FPDF
 
 from .layout import (
-    A4_LANDSCAPE,
-    A4_PORTRAIT,
     LockTagUnit,
     LockTagsPlan,
     SymbolHandoutCard,
@@ -20,6 +18,7 @@ from .layout import (
     make_lock_tags_plan,
     make_symbol_handouts_plan,
 )
+from .layout_validation import validate_lock_tags_plan, validate_symbol_handouts_plan
 
 FIXED_PDF_TIMESTAMP = datetime(2000, 1, 1, tzinfo=timezone.utc)
 LINE_WIDTH_IN = 0.01
@@ -78,51 +77,6 @@ def _add_page(pdf: FPDF) -> None:
     pdf.set_line_width(LINE_WIDTH_IN)
     pdf.set_draw_color(0, 0, 0)
     pdf.set_text_color(0, 0, 0)
-
-
-def _validate_lock_plan(plan: LockTagsPlan) -> None:
-    if len(plan.pages) != 10:
-        raise ValueError("lock-tags layout must contain ten pages")
-    indices: list[int] = []
-    for page in plan.pages:
-        if page.size != A4_LANDSCAPE or len(page.units) != 3:
-            raise ValueError("lock-tags layout must contain ten landscape pages of three units")
-        for unit in page.units:
-            if len(unit.symbol_slots) != 3 or len(unit.digit_slots) != 3:
-                raise ValueError("lock-tag units must contain three symbol and digit slots")
-            if not all(
-                piece.within(page.size)
-                for piece in (
-                    unit.unit,
-                    unit.symbol_tag,
-                    unit.setup_strip,
-                    unit.clear_band,
-                    *unit.symbol_slots,
-                    *unit.digit_slots,
-                )
-            ) or not unit.punch_guide.within(page.size):
-                raise ValueError("lock-tags layout contains an out-of-bounds placement")
-            indices.append(unit.index)
-    if sorted(indices) != list(range(30)):
-        raise ValueError("lock-tags layout must index each lock exactly once")
-
-
-def _validate_handout_plan(plan: SymbolHandoutsPlan) -> None:
-    if len(plan.pages) != 3:
-        raise ValueError("symbol-handouts layout must contain three pages")
-    indices: list[int] = []
-    for page in plan.pages:
-        if page.size != A4_PORTRAIT or len(page.cards) != 10:
-            raise ValueError("symbol-handouts layout must contain three portrait pages of ten cards")
-        for card in page.cards:
-            if not all(
-                piece.within(page.size)
-                for piece in (card.card, card.clear_band, card.symbol_box, card.digit_box)
-            ) or not card.punch_guide.within(page.size):
-                raise ValueError("symbol-handouts layout contains an out-of-bounds placement")
-            indices.append(card.index)
-    if sorted(indices) != list(range(30)):
-        raise ValueError("symbol-handouts layout must index each card exactly once")
 
 
 def _draw_punch_guide(pdf: FPDF, center_x: float, center_y: float, radius: float) -> None:
@@ -215,7 +169,7 @@ def render_lock_tags_pdf(
     if not all(isinstance(lock, LockTagInput) for lock in records):
         raise TypeError("lock-tags.pdf accepts only LockTagInput records")
     layout = make_lock_tags_plan() if plan is None else plan
-    _validate_lock_plan(layout)
+    validate_lock_tags_plan(layout)
 
     pdf = _prepare_pdf(layout.pages[0].size.width, layout.pages[0].size.height, "Birthday lock tags")
     for page in layout.pages:
@@ -239,7 +193,7 @@ def render_symbol_handouts_pdf(
     if not all(isinstance(card, SymbolHandoutInput) for card in records):
         raise TypeError("symbol-handouts.pdf accepts only SymbolHandoutInput records")
     layout = make_symbol_handouts_plan() if plan is None else plan
-    _validate_handout_plan(layout)
+    validate_symbol_handouts_plan(layout)
 
     pdf = _prepare_pdf(
         layout.pages[0].size.width,

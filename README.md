@@ -139,6 +139,12 @@ when replacing existing artifacts. `build-pdfs` validates the saved
 `puzzle.json`, manifest, and symbol images; it never regenerates puzzle data.
 Contact sheets use the same manifest checksum validation and place each stable
 catalog label below its icon for review and targeted regeneration.
+The canonical puzzle has 30 locks, uses every symbol three times, and never
+repeats an unordered symbol pair, yielding 90 distinct pairs.
+
+Lock tags are 3x6 inches with a punch guide centered 0.75 inches from the top.
+Handout cards are 3x2 inches with a punch guide centered 0.5 inches from the
+top, a large symbol area, and a separate large setup digit.
 
 Approved normalized symbol PNGs are stored in
 `birthday_lock_puzzle/assets/symbols/`. The canonical puzzle and symbol

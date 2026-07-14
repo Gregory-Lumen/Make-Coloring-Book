@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,10 @@ from birthday_lock_puzzle.layout import (
     A4_LANDSCAPE,
     A4_PORTRAIT,
     A4_WIDTH_IN,
+    HANDOUT_PUNCH_CENTER_FROM_TOP_IN,
+    HANDOUT_PUNCH_CLEARANCE_IN,
+    LOCK_PUNCH_CENTER_FROM_TOP_IN,
+    LOCK_PUNCH_CLEARANCE_IN,
     make_lock_tags_plan,
     make_symbol_handouts_plan,
 )
@@ -53,6 +58,22 @@ def test_layouts_are_exactly_a4_and_in_bounds() -> None:
         for unit in page.units
     )
     assert all(
+        unit.punch_guide.center_y - unit.unit.y
+        == pytest.approx(LOCK_PUNCH_CENTER_FROM_TOP_IN)
+        and unit.clear_band.contains(
+            unit.punch_guide.clearance_box(LOCK_PUNCH_CLEARANCE_IN)
+        )
+        and all(unit.unit.contains(slot) for slot in (*unit.symbol_slots, *unit.digit_slots))
+        and all(unit.symbol_tag.contains(slot) for slot in unit.symbol_slots)
+        and all(unit.setup_strip.contains(slot) for slot in unit.digit_slots)
+        and not any(
+            slot.overlaps(unit.clear_band)
+            for slot in (*unit.symbol_slots, *unit.digit_slots)
+        )
+        for page in lock_plan.pages
+        for unit in page.units
+    )
+    assert all(
         unit.symbol_tag.width == 2
         and unit.symbol_tag.height == 6
         and unit.setup_strip.width == 1
@@ -77,6 +98,20 @@ def test_layouts_are_exactly_a4_and_in_bounds() -> None:
         for page in handout_plan.pages
         for card in page.cards
     )
+    assert all(
+        card.punch_guide.center_y - card.card.y
+        == pytest.approx(HANDOUT_PUNCH_CENTER_FROM_TOP_IN)
+        and card.clear_band.contains(
+            card.punch_guide.clearance_box(HANDOUT_PUNCH_CLEARANCE_IN)
+        )
+        and card.card.contains(card.symbol_box)
+        and card.card.contains(card.digit_box)
+        and not card.symbol_box.overlaps(card.digit_box)
+        and not card.symbol_box.overlaps(card.clear_band)
+        and not card.digit_box.overlaps(card.clear_band)
+        for page in handout_plan.pages
+        for card in page.cards
+    )
     first_unit = lock_plan.pages[0].units[0]
     assert first_unit.unit.x == pytest.approx((A4_LANDSCAPE.width - 9) / 2)
     assert first_unit.unit.y == pytest.approx((A4_LANDSCAPE.height - 6) / 2)
@@ -90,6 +125,31 @@ def test_layouts_are_exactly_a4_and_in_bounds() -> None:
     assert first_card.card.y == pytest.approx((A4_PORTRAIT.height - 10) / 2)
     assert first_card.card.width == 3
     assert first_card.card.height == 2
+    assert first_card.symbol_box.x - first_card.card.x == pytest.approx(0.05)
+    assert first_card.symbol_box.y - first_card.card.y == pytest.approx(0.65)
+    assert first_card.symbol_box.width == pytest.approx(1.98)
+    assert first_card.symbol_box.height == pytest.approx(1.32)
+    assert first_card.digit_box.width == pytest.approx(0.74)
+
+
+def test_pdf_rejects_handout_content_overlapping_punch_clearance(
+    fixture_images: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    cards = [
+        SymbolHandoutInput(fixture_images[index % 3], str(index % 10))
+        for index in range(30)
+    ]
+    plan = make_symbol_handouts_plan()
+    first_page = plan.pages[0]
+    first_card = first_page.cards[0]
+    invalid_card = replace(first_card, symbol_box=first_card.clear_band)
+    invalid_page = replace(
+        first_page, cards=(invalid_card, *first_page.cards[1:])
+    )
+    invalid_plan = replace(plan, pages=(invalid_page, *plan.pages[1:]))
+
+    with pytest.raises(ValueError, match="overlapping content"):
+        render_symbol_handouts_pdf(tmp_path / "handouts.pdf", cards, plan=invalid_plan)
 
 
 def test_pdf_page_counts_and_media_boxes(fixture_images: tuple[Path, Path, Path], tmp_path: Path) -> None:

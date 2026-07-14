@@ -27,6 +27,11 @@ HANDOUT_PAGE_COUNT = 3
 HANDOUT_CARD_WIDTH_IN = 3.0
 HANDOUT_CARD_HEIGHT_IN = 2.0
 HANDOUT_COUNT = HANDOUT_CARDS_PER_PAGE * HANDOUT_PAGE_COUNT
+PUNCH_GUIDE_RADIUS_IN = 0.08
+LOCK_PUNCH_CENTER_FROM_TOP_IN = 0.75
+LOCK_PUNCH_CLEARANCE_IN = 0.12
+HANDOUT_PUNCH_CENTER_FROM_TOP_IN = 0.5
+HANDOUT_PUNCH_CLEARANCE_IN = 0.06
 
 
 @dataclass(frozen=True)
@@ -70,12 +75,26 @@ class Rect:
             and self.bottom <= page.height + tolerance
         )
 
+    def contains(self, other: Rect, *, tolerance: float = 1e-9) -> bool:
+        return (
+            other.x >= self.x - tolerance
+            and other.y >= self.y - tolerance
+            and other.right <= self.right + tolerance
+            and other.bottom <= self.bottom + tolerance
+        )
+
+    def overlaps(self, other: Rect, *, tolerance: float = 1e-9) -> bool:
+        return (
+            min(self.right, other.right) - max(self.x, other.x) > tolerance
+            and min(self.bottom, other.bottom) - max(self.y, other.y) > tolerance
+        )
+
 
 @dataclass(frozen=True)
 class PunchGuide:
     center_x: float
     center_y: float
-    radius: float = 0.08
+    radius: float = PUNCH_GUIDE_RADIUS_IN
 
     def within(self, page: PageSize, *, tolerance: float = 1e-9) -> bool:
         return (
@@ -84,6 +103,22 @@ class PunchGuide:
             and self.center_y - self.radius >= -tolerance
             and self.center_x + self.radius <= page.width + tolerance
             and self.center_y + self.radius <= page.height + tolerance
+        )
+
+    def within_rect(self, container: Rect, *, tolerance: float = 1e-9) -> bool:
+        return container.contains(
+            self.clearance_box(0), tolerance=tolerance
+        )
+
+    def clearance_box(self, clearance: float) -> Rect:
+        if clearance < 0:
+            raise ValueError("punch clearance cannot be negative")
+        extent = self.radius + clearance
+        return Rect(
+            self.center_x - extent,
+            self.center_y - extent,
+            2 * extent,
+            2 * extent,
         )
 
 
@@ -154,8 +189,8 @@ def _lock_tag_unit(index: int, x: float, y: float) -> LockTagUnit:
         symbol_tag=symbol_tag,
         setup_strip=setup_strip,
         separator_x=setup_strip.x,
-        punch_guide=PunchGuide(x + 1, y + 0.2),
-        clear_band=Rect(x, y + 0.5, SYMBOL_TAG_WIDTH_IN, 0.5 * INCH),
+        punch_guide=PunchGuide(x + 1, y + LOCK_PUNCH_CENTER_FROM_TOP_IN),
+        clear_band=Rect(x, y + 0.55, SYMBOL_TAG_WIDTH_IN, 0.4 * INCH),
         symbol_slots=symbol_slots,  # type: ignore[arg-type]
         digit_slots=digit_slots,  # type: ignore[arg-type]
     )
@@ -183,13 +218,13 @@ def make_lock_tags_plan() -> LockTagsPlan:
 
 def _handout_card(index: int, x: float, y: float) -> SymbolHandoutCard:
     card = Rect(x, y, HANDOUT_CARD_WIDTH_IN, HANDOUT_CARD_HEIGHT_IN)
-    symbol_box = Rect(x + 0.35, y + 1.08, 1.1, 0.7)
-    digit_box = Rect(x + 1.85, y + 1.12, 0.8, 0.72)
+    symbol_box = Rect(x + 0.05, y + 0.65, 1.98, 1.32)
+    digit_box = Rect(x + 2.14, y + 1.12, 0.74, 0.72)
     return SymbolHandoutCard(
         index=index,
         card=card,
-        punch_guide=PunchGuide(x + 1.5, y + 0.2),
-        clear_band=Rect(x, y + 0.5, HANDOUT_CARD_WIDTH_IN, 0.5),
+        punch_guide=PunchGuide(x + 1.5, y + HANDOUT_PUNCH_CENTER_FROM_TOP_IN),
+        clear_band=Rect(x, y + 0.36, HANDOUT_CARD_WIDTH_IN, 0.28),
         symbol_box=symbol_box,
         digit_box=digit_box,
         digit_baseline_y=y + 1.68,
