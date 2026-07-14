@@ -153,6 +153,29 @@ def test_real_generation_path_constructs_image_client_only_on_cache_miss(
     image_client.assert_not_called()
 
 
+def test_cli_reports_missing_image_endpoint_without_traceback(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.delenv("IMAGE_ENDPOINT", raising=False)
+
+    assert (
+        main(
+            [
+                "generate-symbols",
+                "--output",
+                str(tmp_path / "symbols"),
+                "--symbol",
+                "heart",
+            ]
+        )
+        == 1
+    )
+
+    error = capsys.readouterr().err
+    assert "IMAGE_ENDPOINT is required" in error
+    assert "Traceback" not in error
+
+
 def test_cli_reports_malformed_manifest_records_without_traceback(
     tmp_path: Path, capsys
 ) -> None:

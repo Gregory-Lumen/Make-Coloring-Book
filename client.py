@@ -30,9 +30,12 @@ class ImageClient:
         api_version: str | None = None,
         edits_api_version: str | None = None,
     ):
-        self._endpoint_base = (
-            endpoint_base or os.environ["IMAGE_ENDPOINT"]
-        ).rstrip("/")
+        endpoint = endpoint_base or os.environ.get("IMAGE_ENDPOINT")
+        if not endpoint:
+            raise ValueError(
+                "IMAGE_ENDPOINT is required; set it to your Azure AI Foundry endpoint."
+            )
+        self._endpoint_base = endpoint.rstrip("/")
         self._deployment = deployment or os.environ.get(
             "IMAGE_DEPLOYMENT", "gpt-image-1.5"
         )
