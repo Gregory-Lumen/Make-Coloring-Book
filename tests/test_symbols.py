@@ -15,6 +15,7 @@ from birthday_lock_puzzle.assets import (
     regenerate_symbol,
     verify_symbols,
 )
+from birthday_lock_puzzle.catalog import CATALOG
 from birthday_lock_puzzle.manifest import ManifestFormatError
 from birthday_lock_puzzle.symbols import (
     NORMALIZATION_SIZE,
@@ -237,6 +238,24 @@ class SymbolsTests(unittest.TestCase):
             sheet = generate_contact_sheet(root, symbols=("heart", "cake"), columns=2)
             with Image.open(sheet) as image:
                 self.assertEqual(image.size, (512, 256))
+
+    def test_contact_sheet_renders_all_catalog_labels(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            generate_symbols(root, FakeGenerator())
+            sheet = generate_contact_sheet(root)
+            expected_labels = "\n".join(item.label for item in CATALOG)
+            with Image.open(sheet) as image:
+                self.assertEqual(
+                    image.text["birthday-lock-puzzle-labels"], expected_labels
+                )
+                for index in range(len(CATALOG)):
+                    x = (index % 5) * 256
+                    y = (index // 5) * 256 + 224
+                    label_area = image.crop((x, y, x + 256, y + 32))
+                    self.assertLess(
+                        min(label_area.convert("L").get_flattened_data()), 255
+                    )
 
     def test_contact_sheet_rejects_checksum_substitution(self) -> None:
         with TemporaryDirectory() as directory:

@@ -9,10 +9,10 @@ from pathlib import Path
 import tempfile
 from typing import Iterable, Sequence
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from PIL.PngImagePlugin import PngInfo
 
-from .catalog import CATALOG_DIGEST
+from .catalog import CATALOG, CATALOG_DIGEST
 from .asset_store import (
     _atomic_write_bytes,
     _asset_paths,
@@ -230,6 +230,11 @@ def generate_contact_sheet(
     normalized_root = Path(normalized_dir) if normalized_dir is not None else None
     manifest_file = Path(manifest_path) if manifest_path is not None else None
     names = _validated_symbols(symbols)
+    labels = {item.id: item.label for item in CATALOG}
+    font = ImageFont.load_default(size=16)
+    label_band = font.getbbox("Ag")[3] - font.getbbox("Ag")[1] + 12
+    if cell_size <= label_band + 16:
+        raise ValueError("cell_size is too small to display an icon and its label")
     assets = verify_symbols(
         output_dir,
         names,
@@ -239,14 +244,29 @@ def generate_contact_sheet(
     rows = (len(names) + columns - 1) // columns
     sheet = Image.new("RGB", (columns * cell_size, rows * cell_size), "white")
     for index, symbol in enumerate(names):
+        cell_x = (index % columns) * cell_size
+        cell_y = (index // columns) * cell_size
         with Image.open(assets[symbol].normalized_path) as image:
-            icon = ImageOps.contain(image.convert("RGB"), (cell_size - 16, cell_size - 16))
-            x = (index % columns) * cell_size + (cell_size - icon.width) // 2
-            y = (index // columns) * cell_size + (cell_size - icon.height) // 2
+            icon = ImageOps.contain(image.convert("RGB"), (cell_size - 16, cell_size - label_band - 16))
+            x = cell_x + (cell_size - icon.width) // 2
+            y = cell_y + (cell_size - label_band - icon.height) // 2
             sheet.paste(icon, (x, y))
+        label = labels[symbol]
+        ImageDraw.Draw(sheet).text(
+            (
+                cell_x + cell_size // 2,
+                cell_y + cell_size - label_band // 2,
+            ),
+            label,
+            anchor="mm",
+            fill="black",
+            font=font,
+        )
     destination = Path(output_path) if output_path else output_dir / "contact-sheet.png"
     output = BytesIO()
-    sheet.save(output, format="PNG", optimize=False, compress_level=9, pnginfo=PngInfo())
+    metadata = PngInfo()
+    metadata.add_text("birthday-lock-puzzle-labels", "\n".join(labels[name] for name in names))
+    sheet.save(output, format="PNG", optimize=False, compress_level=9, pnginfo=metadata)
     _atomic_write_bytes(destination, output.getvalue(), overwrite=overwrite)
     return destination
 
