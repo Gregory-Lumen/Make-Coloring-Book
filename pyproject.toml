@@ -5,6 +5,7 @@ description = "Generate coloring books from markdown specs using Azure AI Foundr
 requires-python = ">=3.13"
 dependencies = [
     "azure-identity>=1.25.3",
+    "fpdf2>=2.8.3",
     "openai>=2.30.0",
     "pillow>=12.2.0",
     "python-dotenv>=1.2.2",
@@ -13,6 +14,13 @@ dependencies = [
 
 [project.scripts]
 make-coloring-book = "main:main"
+birthday-lock-puzzle = "birthday_lock_puzzle.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "pypdf>=6.0.0",
+]
 
 [build-system]
 requires = ["hatchling"]

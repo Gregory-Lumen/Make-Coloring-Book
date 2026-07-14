@@ -119,3 +119,27 @@ client.py       Azure OpenAI API client (image generation, editing, vision)
 prompt.py       Prompt assembly with coloring-book style engineering
 compositor.py   Pillow compositing for reference image strips
 ```
+
+## Birthday lock puzzle
+
+The separate `birthday-lock-puzzle` command creates deterministic birthday
+printouts and can use local fixture images without contacting Azure:
+
+```bash
+uv run birthday-lock-puzzle generate-symbols --offline
+uv run birthday-lock-puzzle generate-puzzle --overwrite
+uv run birthday-lock-puzzle make-contact-sheet
+uv run birthday-lock-puzzle verify
+uv run birthday-lock-puzzle build-pdfs
+```
+
+Artifacts default to `output/birthday-lock-puzzle/`. Use `--fixture-dir` with
+`generate-symbols` for supplied PNG/JPEG assets, and pass `--overwrite` only
+when replacing existing artifacts. `build-pdfs` validates the saved
+`puzzle.json` and symbol images; it never regenerates puzzle data.
+
+Approved normalized symbol PNGs are stored in
+`birthday_lock_puzzle/assets/symbols/`. The canonical puzzle and symbol
+manifest are stored in `birthday_lock_puzzle/data/`; raw generation files,
+contact sheets, PDFs, and intermediates stay under the ignored output folder.
+Use `--offline` only for deterministic local fixture runs.

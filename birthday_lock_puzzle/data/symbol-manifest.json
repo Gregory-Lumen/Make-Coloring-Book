@@ -1,0 +1,8 @@
+{
+  "assets": {},
+  "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+  "deployment": "gpt-image-1.5",
+  "manifest_version": "birthday-lock-symbol-manifest-v1",
+  "normalization_version": "birthday-lock-symbol-normalization-v1",
+  "prompt_version": "birthday-lock-symbol-prompt-v1"
+}

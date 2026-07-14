@@ -10,3 +10,6 @@ trip-coloring-book-*/
 # Test artifacts
 dragon.png
 output.png
+
+# Generated birthday lock puzzle artifacts
+output/birthday-lock-puzzle/
