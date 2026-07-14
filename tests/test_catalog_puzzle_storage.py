@@ -44,6 +44,12 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("kid-sized hands", prompts["handshake"])
         self.assertIn("five-point star", prompts["star"])
         self.assertIn("surrounding sparkle marks", prompts["star"])
+        self.assertIn("No eyes, mouth, smile, face, expression", prompts["sun"])
+        self.assertIn("clearly drawn rays", prompts["sun"])
+        self.assertIn("double or inner contour", prompts["heart"])
+        self.assertIn("shine or decorative accent lines", prompts["heart"])
+        self.assertIn("multiple rounded lobes", prompts["cloud"])
+        self.assertIn("interior black-outline contour or curl lines", prompts["cloud"])
         with self.assertRaises(FrozenInstanceError):
             CATALOG[0].label = "Changed"  # type: ignore[misc]
 

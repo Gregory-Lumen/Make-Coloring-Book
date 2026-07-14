@@ -18,7 +18,7 @@ class SymbolSpec:
 
 
 CATALOG: tuple[SymbolSpec, ...] = (
-    SymbolSpec("heart", "Heart", "A bold, symmetrical heart icon with a clean single-line outline."),
+    SymbolSpec("heart", "Heart", "An unmistakable single heart with tasteful black-outline detail: a double or inner contour and a few small shine or decorative accent lines. No face, text, fill, grayscale, or clutter."),
     SymbolSpec("handshake", "Handshake", "Two childlike, kid-sized hands with rounded friendly proportions shaking in a clear, centered handshake. Avoid adult suit cuffs."),
     SymbolSpec("smiley_face", "Smiley Face", "A round smiling face with two dot eyes and a broad curved smile."),
     SymbolSpec("star", "Star", "A clear five-point star with a small number of simple surrounding sparkle marks for a magical feel, remaining a single uncluttered icon."),
@@ -28,12 +28,12 @@ CATALOG: tuple[SymbolSpec, ...] = (
     SymbolSpec("party_hat", "Party Hat", "A cone-shaped striped party hat with a small pom-pom on top."),
     SymbolSpec("present_box", "Present Box", "A wrapped present box with a ribbon crossing its lid and a bow."),
     SymbolSpec("candle", "Candle", "A single upright candle with a small flame and a visible wick."),
-    SymbolSpec("sun", "Sun", "A friendly round sun with a simple face and evenly spaced rays."),
+    SymbolSpec("sun", "Sun", "A clean circular sun with clearly drawn rays and modest black-outline line detail. No eyes, mouth, smile, face, expression, or facial features."),
     SymbolSpec("rainbow", "Rainbow", "A clean arched rainbow with distinct bands and two small clouds."),
     SymbolSpec("ice_cream", "Ice Cream", "A single scoop of ice cream in a crisp cone with a waffle pattern."),
     SymbolSpec("popsicle", "Popsicle", "A rounded popsicle on a short stick with one simple bite-free shape."),
     SymbolSpec("watermelon_slice", "Watermelon Slice", "A triangular watermelon slice with a rind and several seeds."),
-    SymbolSpec("cloud", "Cloud", "A puffy cloud made from three rounded lobes on a flat base."),
+    SymbolSpec("cloud", "Cloud", "One unmistakable fluffy cloud with multiple rounded lobes and a few subtle interior black-outline contour or curl lines. No face, rain, sun, text, grayscale, or surrounding scene."),
     SymbolSpec("tree", "Tree", "A friendly leafy tree with a rounded canopy and a sturdy trunk."),
     SymbolSpec("butterfly", "Butterfly", "A symmetrical butterfly with four rounded wings and a thin body."),
     SymbolSpec("ladybug", "Ladybug", "A small ladybug with a round shell, center line, and visible spots."),
