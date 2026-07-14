@@ -27,4 +27,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["."]
+only-include = [
+    "main.py",
+    "client.py",
+    "compositor.py",
+    "parser.py",
+    "prompt.py",
+    "birthday_lock_puzzle",
+]

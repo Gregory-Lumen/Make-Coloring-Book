@@ -15,6 +15,8 @@ from birthday_lock_puzzle.layout import (
     make_symbol_handouts_plan,
 )
 from birthday_lock_puzzle.pdf import (
+    LockTagInput,
+    SymbolHandoutInput,
     render_lock_tags_pdf,
     render_symbol_handouts_pdf,
 )
@@ -75,14 +77,27 @@ def test_layouts_are_exactly_a4_and_in_bounds() -> None:
         for page in handout_plan.pages
         for card in page.cards
     )
+    first_unit = lock_plan.pages[0].units[0]
+    assert first_unit.unit.x == pytest.approx((A4_LANDSCAPE.width - 9) / 2)
+    assert first_unit.unit.y == pytest.approx((A4_LANDSCAPE.height - 6) / 2)
+    assert first_unit.symbol_tag.width == 2
+    assert first_unit.setup_strip.x == pytest.approx(first_unit.unit.x + 2)
+    assert tuple(slot.y for slot in first_unit.symbol_slots) == pytest.approx(
+        tuple(first_unit.unit.y + 1 + index * (5 / 3) for index in range(3))
+    )
+    first_card = handout_plan.pages[0].cards[0]
+    assert first_card.card.x == pytest.approx((A4_PORTRAIT.width - 6) / 2)
+    assert first_card.card.y == pytest.approx((A4_PORTRAIT.height - 10) / 2)
+    assert first_card.card.width == 3
+    assert first_card.card.height == 2
 
 
 def test_pdf_page_counts_and_media_boxes(fixture_images: tuple[Path, Path, Path], tmp_path: Path) -> None:
-    locks = [
-        {"symbols": fixture_images, "digits": ("1", "2", "3")}
-        for _ in range(30)
+    locks = [LockTagInput(fixture_images, ("1", "2", "3")) for _ in range(30)]
+    cards = [
+        SymbolHandoutInput(fixture_images[index % 3], str(index % 10))
+        for index in range(30)
     ]
-    cards = [(fixture_images[index % 3], str(index % 10)) for index in range(30)]
     lock_path = tmp_path / "lock-tags.pdf"
     handout_path = tmp_path / "symbol-handouts.pdf"
 
@@ -105,7 +120,10 @@ def test_pdf_page_counts_and_media_boxes(fixture_images: tuple[Path, Path, Path]
 def test_pdf_embeds_mode_one_images_and_fixed_metadata(
     fixture_images: tuple[Path, Path, Path], tmp_path: Path
 ) -> None:
-    cards = [(fixture_images[index % 3], str(index % 10)) for index in range(30)]
+    cards = [
+        SymbolHandoutInput(fixture_images[index % 3], str(index % 10))
+        for index in range(30)
+    ]
     first = tmp_path / "first.pdf"
     second = tmp_path / "second.pdf"
     render_symbol_handouts_pdf(first, cards)
@@ -127,3 +145,13 @@ def test_pdf_embeds_mode_one_images_and_fixed_metadata(
     # fpdf2 reuses each of the three fixture images on every page.
     assert len(image_objects) == 9
     assert all(image.get("/BitsPerComponent") == 1 for image in image_objects)
+
+
+def test_pdf_renderers_reject_untyped_records(
+    fixture_images: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    with pytest.raises(TypeError, match="LockTagInput"):
+        render_lock_tags_pdf(
+            tmp_path / "locks.pdf",
+            [{"symbols": fixture_images, "digits": ("1", "2", "3")}] * 30,  # type: ignore[list-item]
+        )

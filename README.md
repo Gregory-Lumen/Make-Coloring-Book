@@ -136,7 +136,8 @@ uv run birthday-lock-puzzle build-pdfs
 Artifacts default to `output/birthday-lock-puzzle/`. Use `--fixture-dir` with
 `generate-symbols` for supplied PNG/JPEG assets, and pass `--overwrite` only
 when replacing existing artifacts. `build-pdfs` validates the saved
-`puzzle.json` and symbol images; it never regenerates puzzle data.
+`puzzle.json`, manifest, and symbol images; it never regenerates puzzle data.
+Contact sheets use the same manifest checksum validation.
 
 Approved normalized symbol PNGs are stored in
 `birthday_lock_puzzle/assets/symbols/`. The canonical puzzle and symbol

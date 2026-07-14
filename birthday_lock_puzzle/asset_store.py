@@ -12,8 +12,8 @@ import tempfile
 from PIL import Image
 
 from .catalog import CATALOG_DIGEST
+from .manifest import validate_manifest
 from .symbols import (
-    DEFAULT_DEPLOYMENT,
     ImageGenerator,
     MANIFEST_VERSION,
     NORMALIZATION_SIZE,
@@ -22,7 +22,6 @@ from .symbols import (
     SymbolAsset,
     validate_png_bytes,
 )
-
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -47,14 +46,7 @@ def _load_manifest(output_dir: Path, manifest_path: Path | None) -> dict:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Cannot read symbol manifest {path}") from exc
-    if (
-        not isinstance(manifest, dict)
-        or not isinstance(manifest.get("assets"), dict)
-        or manifest.get("manifest_version") != MANIFEST_VERSION
-        or manifest.get("catalog_digest") != CATALOG_DIGEST
-    ):
-        raise ValueError(f"Invalid symbol manifest {path}")
-    return manifest
+    return validate_manifest(path, manifest)
 
 
 def _save_manifest(
@@ -72,6 +64,31 @@ def _save_manifest(
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary_name, path)
+        temporary_name = None
+    finally:
+        if temporary_name is not None:
+            Path(temporary_name).unlink(missing_ok=True)
+
+
+def _atomic_write_bytes(path: Path, data: bytes, *, overwrite: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_name: str | None = None
+    try:
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if overwrite:
+            os.replace(temporary_name, path)
+        else:
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError as error:
+                raise FileExistsError(f"output already exists: {path}") from error
+            os.unlink(temporary_name)
         temporary_name = None
     finally:
         if temporary_name is not None:
@@ -194,10 +211,9 @@ def _prepare_manifest(
 
 
 def _deployment_for(generator: ImageGenerator | None, explicit: str | None) -> str:
-    return (
-        explicit
-        or getattr(generator, "deployment", None)
-        or getattr(generator, "_deployment", None)
-        or os.environ.get("IMAGE_DEPLOYMENT")
-        or DEFAULT_DEPLOYMENT
-    )
+    if explicit:
+        return explicit
+    deployment = getattr(generator, "deployment", None)
+    if not isinstance(deployment, str) or not deployment:
+        raise TypeError("image generator must declare a non-empty deployment")
+    return deployment

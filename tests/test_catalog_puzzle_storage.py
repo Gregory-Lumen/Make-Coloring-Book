@@ -53,6 +53,10 @@ class PuzzleTests(unittest.TestCase):
             self.assertEqual(set(first.derived_codes).__len__(), 30)
             self.assertEqual(sorted(first.symbol_digits.values()), [digit for digit in range(10) for _ in range(3)])
 
+    def test_candidate_search_is_stable_across_many_seeds(self) -> None:
+        for seed in range(-128, 129):
+            validate_puzzle(build_puzzle(seed))
+
     def test_lock_design_has_three_occurrences_and_unique_pairs(self) -> None:
         puzzle = build_puzzle(42)
         occurrences = {symbol: 0 for symbol in CATALOG_IDS}
@@ -91,6 +95,15 @@ class PuzzleTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
+    def test_tracked_puzzle_is_the_canonical_seed_42_artifact(self) -> None:
+        tracked = (
+            Path(__file__).parents[1]
+            / "birthday_lock_puzzle"
+            / "data"
+            / "puzzle.json"
+        )
+        self.assertEqual(tracked.read_text(encoding="utf-8"), serialize_puzzle(build_puzzle(42)))
+
     def test_canonical_round_trip_and_explicit_overwrite(self) -> None:
         puzzle = build_puzzle(42)
         serialized = serialize_puzzle(puzzle)

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import BinaryIO, TypeAlias
 
 from fpdf import FPDF
 
@@ -25,7 +25,7 @@ FIXED_PDF_TIMESTAMP = datetime(2000, 1, 1, tzinfo=timezone.utc)
 LINE_WIDTH_IN = 0.01
 PUNCH_LINE_WIDTH_IN = 0.008
 
-ImageSource = Any
+ImageSource: TypeAlias = str | Path | BinaryIO
 
 
 @dataclass(frozen=True)
@@ -51,89 +51,10 @@ class SymbolHandoutInput:
         _digit(self.digit)
 
 
-def _field(value: Any, names: tuple[str, ...]) -> Any:
-    if isinstance(value, Mapping):
-        for name in names:
-            if name in value:
-                return value[name]
-        return None
-    for name in names:
-        if hasattr(value, name):
-            return getattr(value, name)
-    return None
-
-
-def _digit(value: Any) -> str:
-    text = str(value)
-    if not isinstance(value, str) or len(text) != 1 or text not in "0123456789":
+def _digit(value: str) -> str:
+    if not isinstance(value, str) or len(value) != 1 or value not in "0123456789":
         raise ValueError(f"expected one ASCII setup digit, got {value!r}")
-    return text
-
-
-def _symbol_image(value: Any) -> Any:
-    image = _field(
-        value,
-        ("image", "image_path", "normalized_path", "path", "asset", "file"),
-    )
-    return value if image is None else image
-
-
-def _normalize_lock(value: Any) -> LockTagInput:
-    if isinstance(value, LockTagInput):
-        return value
-
-    symbols = _field(value, ("symbols", "symbol_images", "artwork"))
-    digits = _field(value, ("digits", "code", "combination", "setup_digits"))
-    if symbols is None:
-        if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
-            raise TypeError("each lock must provide three symbols and three digits")
-        entries = list(value)
-        if len(entries) != 3:
-            raise ValueError("each lock must contain exactly three symbol entries")
-        entry_digits: list[str] = []
-        images: list[Any] = []
-        for entry in entries:
-            if isinstance(entry, Sequence) and not isinstance(entry, (str, bytes, bytearray)):
-                if len(entry) != 2:
-                    raise ValueError("symbol entries must be (image, digit) pairs")
-                images.append(_symbol_image(entry[0]))
-                entry_digits.append(_digit(entry[1]))
-            else:
-                image = _symbol_image(entry)
-                item_digit = _field(entry, ("digit", "value", "number"))
-                if item_digit is None:
-                    raise ValueError("each symbol entry needs a digit")
-                images.append(image)
-                entry_digits.append(_digit(item_digit))
-        return LockTagInput(tuple(images), tuple(entry_digits))  # type: ignore[arg-type]
-
-    symbols = list(symbols)
-    if len(symbols) != 3:
-        raise ValueError("each lock must contain exactly three symbols")
-    images = tuple(_symbol_image(symbol) for symbol in symbols)
-    if digits is None:
-        digits = [_field(symbol, ("digit", "value", "number")) for symbol in symbols]
-    digits = tuple(_digit(item) for item in digits)
-    if len(digits) != 3:
-        raise ValueError("each lock must contain exactly three digits")
-    return LockTagInput(images, digits)  # type: ignore[arg-type]
-
-
-def _normalize_handout(value: Any) -> SymbolHandoutInput:
-    if isinstance(value, SymbolHandoutInput):
-        return value
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        if len(value) != 2:
-            raise ValueError("handout entries must be (image, digit) pairs")
-        return SymbolHandoutInput(_symbol_image(value[0]), _digit(value[1]))
-    image = _field(
-        value,
-        ("image", "image_path", "normalized_path", "path", "asset", "file", "symbol"),
-    )
-    digit = _field(value, ("digit", "value", "number"))
-    if image is None or digit is None:
-        raise TypeError("each handout must provide an image and a digit")
-    return SymbolHandoutInput(image, _digit(digit))
+    return value
 
 
 def _prepare_pdf(width: float, height: float, title: str) -> FPDF:
@@ -210,7 +131,9 @@ def _draw_punch_guide(pdf: FPDF, center_x: float, center_y: float, radius: float
     pdf.set_line_width(LINE_WIDTH_IN)
 
 
-def _draw_digit(pdf: FPDF, digit: str, box_x: float, box_y: float, box_width: float, baseline_y: float) -> None:
+def _draw_digit(
+    pdf: FPDF, digit: str, box_x: float, box_width: float, baseline_y: float
+) -> None:
     pdf.set_font("Helvetica", "B", 44)
     width = pdf.get_string_width(digit)
     pdf.text(box_x + (box_width - width) / 2, baseline_y, digit)
@@ -240,7 +163,6 @@ def _draw_lock_unit(pdf: FPDF, unit: LockTagUnit, lock: LockTagInput) -> None:
             pdf,
             digit,
             digit_box.x,
-            digit_box.y,
             digit_box.width,
             digit_box.y + 0.98,
         )
@@ -266,7 +188,6 @@ def _draw_handout_card(pdf: FPDF, card: SymbolHandoutCard, handout: SymbolHandou
         pdf,
         handout.digit,
         card.digit_box.x,
-        card.digit_box.y,
         card.digit_box.width,
         card.digit_baseline_y,
     )
@@ -282,15 +203,17 @@ def _write_pdf(pdf: FPDF, destination: str | Path | BinaryIO) -> str | Path | Bi
 
 def render_lock_tags_pdf(
     destination: str | Path | BinaryIO,
-    locks: Iterable[Any],
+    locks: Iterable[LockTagInput],
     *,
     plan: LockTagsPlan | None = None,
 ) -> str | Path | BinaryIO:
     """Render exactly thirty lock tags as ten landscape A4 pages."""
 
-    records = tuple(_normalize_lock(lock) for lock in locks)
+    records = tuple(locks)
     if len(records) != 30:
         raise ValueError("lock-tags.pdf requires exactly thirty locks")
+    if not all(isinstance(lock, LockTagInput) for lock in records):
+        raise TypeError("lock-tags.pdf accepts only LockTagInput records")
     layout = make_lock_tags_plan() if plan is None else plan
     _validate_lock_plan(layout)
 
@@ -304,15 +227,17 @@ def render_lock_tags_pdf(
 
 def render_symbol_handouts_pdf(
     destination: str | Path | BinaryIO,
-    cards: Iterable[Any],
+    cards: Iterable[SymbolHandoutInput],
     *,
     plan: SymbolHandoutsPlan | None = None,
 ) -> str | Path | BinaryIO:
     """Render exactly thirty symbol handout cards as three portrait A4 pages."""
 
-    records = tuple(_normalize_handout(card) for card in cards)
+    records = tuple(cards)
     if len(records) != 30:
         raise ValueError("symbol-handouts.pdf requires exactly thirty cards")
+    if not all(isinstance(card, SymbolHandoutInput) for card in records):
+        raise TypeError("symbol-handouts.pdf accepts only SymbolHandoutInput records")
     layout = make_symbol_handouts_plan() if plan is None else plan
     _validate_handout_plan(layout)
 

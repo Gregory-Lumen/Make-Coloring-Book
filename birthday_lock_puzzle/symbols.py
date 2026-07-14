@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from dataclasses import dataclass
 from io import BytesIO
@@ -25,11 +24,15 @@ SYMBOL_NAMES = CATALOG_IDS
 CATALOG_PROMPTS = {item.id: item.icon_prompt for item in CATALOG}
 
 
-class ImageGenerator(Protocol):
-    """The only image-generation capability needed by this module."""
-
+class ImageBackend(Protocol):
     def generate_image(self, prompt: str, size: str = "1024x1024") -> bytes:
         ...
+
+
+class ImageGenerator(ImageBackend, Protocol):
+    """An image backend with the provenance required for asset caching."""
+
+    deployment: str
 
 
 class LazyImageGenerator:
@@ -37,16 +40,16 @@ class LazyImageGenerator:
 
     def __init__(
         self,
-        factory: Callable[[], ImageGenerator] | None = None,
+        factory: Callable[[], ImageBackend] | None = None,
         deployment: str | None = None,
     ) -> None:
         self._factory = factory or self._default_factory
-        self._client: ImageGenerator | None = None
+        self._client: ImageBackend | None = None
         self.deployment = deployment or os.environ.get(
             "IMAGE_DEPLOYMENT", DEFAULT_DEPLOYMENT
         )
 
-    def _default_factory(self) -> ImageGenerator:
+    def _default_factory(self) -> ImageBackend:
         from client import ImageClient
 
         return ImageClient(deployment=self.deployment)
@@ -58,7 +61,7 @@ class LazyImageGenerator:
 
 
 def make_image_generator(
-    factory: Callable[[], ImageGenerator] | None = None,
+    factory: Callable[[], ImageBackend] | None = None,
     deployment: str | None = None,
 ) -> LazyImageGenerator:
     return LazyImageGenerator(factory=factory, deployment=deployment)
@@ -77,10 +80,6 @@ def build_symbol_prompt(symbol: str) -> str:
         "scenery, background objects, shading, gradients, gray, or color. "
         "Leave generous white space around the icon."
     )
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def validate_png_bytes(data: bytes) -> None:
@@ -133,31 +132,3 @@ class SymbolAsset:
     name: str
     raw_path: Path
     normalized_path: Path
-
-
-def generate_symbols(*args, **kwargs):
-    from .assets import generate_symbols as implementation
-
-    return implementation(*args, **kwargs)
-
-
-def regenerate_symbol(*args, **kwargs):
-    from .assets import regenerate_symbol as implementation
-
-    return implementation(*args, **kwargs)
-
-
-def generate_contact_sheet(*args, **kwargs):
-    from .assets import generate_contact_sheet as implementation
-
-    return implementation(*args, **kwargs)
-
-
-make_symbol_assets = generate_symbols
-make_contact_sheet = generate_contact_sheet
-build_prompt = build_symbol_prompt
-normalize_image = normalize_png
-generate_all_symbols = generate_symbols
-create_contact_sheet = generate_contact_sheet
-SYMBOL_CATALOG = CATALOG_PROMPTS
-SYMBOLS = SYMBOL_NAMES
