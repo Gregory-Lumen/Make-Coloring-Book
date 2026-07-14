@@ -1,5 +1,306 @@
 {
-  "assets": {},
+  "assets": {
+    "axolotl": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "axolotl.png",
+      "normalized_sha256": "7c3f396cbb5859348e3afd7737d0c2719356fb508c89ecbf6e1181951c5b8173",
+      "prompt": "Birthday lock catalog symbol 'axolotl': A cute axolotl with a rounded body, four legs, and feathery external gills.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "balloon": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "balloon.png",
+      "normalized_sha256": "1575514fdc40859f2ac18c53e38ef6bf29040603362790fa13e76a21b7bf8887",
+      "prompt": "Birthday lock catalog symbol 'balloon': A round party balloon with a tied knot and a short dangling string.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "bike": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "bike.png",
+      "normalized_sha256": "2673b5549870cdc9b8fb7449448ed9cc873f3a0900ab33850db8776cec9d39d4",
+      "prompt": "Birthday lock catalog symbol 'bike': A simple bicycle icon with two wheels, a frame, handlebars, and a seat.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "book": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "book.png",
+      "normalized_sha256": "c5dfdc6b46dfb5204dea6bf00039b489c74c589011f230ab1406502e5ff8331d",
+      "prompt": "Birthday lock catalog symbol 'book': An open book icon with two outlined pages and a clear center crease.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "butterfly": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "butterfly.png",
+      "normalized_sha256": "7e5932618bebb11a9c45831294526046359ba8e4938ad2cd1582296db5498d13",
+      "prompt": "Birthday lock catalog symbol 'butterfly': A symmetrical butterfly with four rounded wings and a thin body.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "cake": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "cake.png",
+      "normalized_sha256": "63129e603f9049bcb9a285525f0d1385f3194b8f0697b94f6d52c90f63fd7ab2",
+      "prompt": "Birthday lock catalog symbol 'cake': A small birthday cake with one tier, frosting, and a single candle.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "candle": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "candle.png",
+      "normalized_sha256": "752a066437fd5a842aedff2f73cc37d94f836dd1c87751849ba3af0344da1bea",
+      "prompt": "Birthday lock catalog symbol 'candle': A single upright candle with a small flame and a visible wick.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "cloud": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "cloud.png",
+      "normalized_sha256": "fcc73c85b7f5953d269f871027d92413680ad94196e6857e9c3be661ea697eb9",
+      "prompt": "Birthday lock catalog symbol 'cloud': One unmistakable fluffy cloud with multiple rounded lobes and a few subtle interior black-outline contour or curl lines. No face, rain, sun, text, grayscale, or surrounding scene.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "flower": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "flower.png",
+      "normalized_sha256": "e986fddf8aace16347717940e438ff1bfd3186f728fa3cc1962c2b89b71a99e6",
+      "prompt": "Birthday lock catalog symbol 'flower': A cheerful five-petal flower with a round center and a short stem.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "gem": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "gem.png",
+      "normalized_sha256": "3216afb1f7371094e58343b8cb93ae44f18cf192e87f30b2c59d7c30e79821e4",
+      "prompt": "Birthday lock catalog symbol 'gem': A faceted gemstone with a symmetric outline and several visible facets.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "handshake": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "handshake.png",
+      "normalized_sha256": "3d3ae39dce7c776955750c17ab00f76821acec79e2b276778019a340d080efe6",
+      "prompt": "Birthday lock catalog symbol 'handshake': Two childlike, kid-sized hands with rounded friendly proportions shaking in a clear, centered handshake. Avoid adult suit cuffs.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "heart": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "heart.png",
+      "normalized_sha256": "40f31d0e09e9f0fcf64df71e8847e3aa1ef330212911f89c24a19a45473436bd",
+      "prompt": "Birthday lock catalog symbol 'heart': An unmistakable single heart with tasteful black-outline detail: a double or inner contour and a few small shine or decorative accent lines. No face, text, fill, grayscale, or clutter.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "ice_cream": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "ice_cream.png",
+      "normalized_sha256": "4af089584cd20beef5b191be1ed4d6171eef6a43439523ad3720c6ee57e066ea",
+      "prompt": "Birthday lock catalog symbol 'ice_cream': A single scoop of ice cream in a crisp cone with a waffle pattern.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "ladybug": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "ladybug.png",
+      "normalized_sha256": "56d95dcb29ef7e85f3605e61e4d624c3d8334c5ff5bda6b5ef0964ebe31d4b04",
+      "prompt": "Birthday lock catalog symbol 'ladybug': A small ladybug with a round shell, center line, and visible spots.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "lego_piece": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "lego_piece.png",
+      "normalized_sha256": "fa388fba2593e54e82616c3836e7d0abed8a78d48b0dc73b15615759a3160a50",
+      "prompt": "Birthday lock catalog symbol 'lego_piece': Exactly one generic 2-by-4 interlocking toy brick with exactly eight visible round studs in two rows of four, shown from a clear angle. No logo or text; never 2-by-5.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "mermaid": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "mermaid.png",
+      "normalized_sha256": "c9b0e0725697e5365bc1f1988e20f28612a05fec1d8b1b1fb53978688142038d",
+      "prompt": "Birthday lock catalog symbol 'mermaid': A friendly mermaid with flowing hair and a clearly defined fish tail.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "paper": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "paper.png",
+      "normalized_sha256": "d01154fdbc997a1baad26e52fa8758e0f3b09c2367d5690a317f4490e3afd85b",
+      "prompt": "Birthday lock catalog symbol 'paper': A clearly recognizable single sheet of paper with one folded corner and a bold black-outline childlike sketch of a friendly dragon on the page. No text, grayscale, scenery, or extra objects.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "party_hat": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "party_hat.png",
+      "normalized_sha256": "4c685dd39cf2ae25a8c91a5dee8795ca60d94be4568bdae20300ebc5b150602b",
+      "prompt": "Birthday lock catalog symbol 'party_hat': A cone-shaped striped party hat with a small pom-pom on top.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "pencil": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "pencil.png",
+      "normalized_sha256": "9e65530d82daa2075987be5247cb41d7159c1084b8e3ff6faee924c37f91306a",
+      "prompt": "Birthday lock catalog symbol 'pencil': A sharpened pencil with a pointed graphite tip, body, and eraser.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "popsicle": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "popsicle.png",
+      "normalized_sha256": "b0f7b426b8d25153759c49f9cd2eb15582f2cd8855a11d03dd0cb064a294b192",
+      "prompt": "Birthday lock catalog symbol 'popsicle': A rounded popsicle on a short stick with one simple bite-free shape.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "present_box": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "present_box.png",
+      "normalized_sha256": "2613480db9f884bbdf6b345c2640845fa487e5cb62aac6eda6c3aac475bc2045",
+      "prompt": "Birthday lock catalog symbol 'present_box': A wrapped present box with a ribbon crossing its lid and a bow.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "rainbow": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "rainbow.png",
+      "normalized_sha256": "9f699a91965793c906ab6cd2ca7bc97ba48faa5fb18dc7a856b4725fce4d982f",
+      "prompt": "Birthday lock catalog symbol 'rainbow': A clean arched rainbow with distinct bands and two small clouds.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "rock": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "rock.png",
+      "normalized_sha256": "97b6ad8c3b544e5d3c3621c8d724ad47e53652b39dce1334d00796eca2a39984",
+      "prompt": "Birthday lock catalog symbol 'rock': A smooth irregular rock with a few simple contour facets.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "scissors": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "scissors.png",
+      "normalized_sha256": "98e38a56cb33554ff23854d320799663872f04f82a79f649f851e47d4962381e",
+      "prompt": "Birthday lock catalog symbol 'scissors': A pair of open scissors with two blades, two finger loops, and a pivot.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "smiley_face": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "smiley_face.png",
+      "normalized_sha256": "731ae8ba641a6de20828d1d6eca35b06511cc4f44fc73f73a7b4ac16a796e140",
+      "prompt": "Birthday lock catalog symbol 'smiley_face': A round smiling face with two dot eyes and a broad curved smile.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "star": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "star.png",
+      "normalized_sha256": "b0c8cf14818c65ebf20c608141c72d7bc1f0d32854ec6d4b1df9ee9b9d4571f9",
+      "prompt": "Birthday lock catalog symbol 'star': A clear five-point star with a small number of simple surrounding sparkle marks for a magical feel, remaining a single uncluttered icon.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "sun": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "sun.png",
+      "normalized_sha256": "9525464022db88ee127a3eb99e8eeb5124c2f573cc382a9906c59017f5b08a56",
+      "prompt": "Birthday lock catalog symbol 'sun': A clean circular sun with clearly drawn rays and modest black-outline line detail. No eyes, mouth, smile, face, expression, or facial features.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "tree": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "tree.png",
+      "normalized_sha256": "f6c6ff40afbb368b652683b503330f7a0d9cb6c2dfc040ad212b72e8fbef42ad",
+      "prompt": "Birthday lock catalog symbol 'tree': A friendly leafy tree with a rounded canopy and a sturdy trunk.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "unicorn": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "unicorn.png",
+      "normalized_sha256": "2d27dce2b91902e748fc46ecf5f019175f3ff1c856cc286d053d6749464714fb",
+      "prompt": "Birthday lock catalog symbol 'unicorn': A friendly unicorn head with a single horn, mane, and gentle smile.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    },
+    "watermelon_slice": {
+      "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
+      "deployment": "gpt-image-1.5",
+      "normalization_version": "birthday-lock-symbol-normalization-v1",
+      "normalized_file": "watermelon_slice.png",
+      "normalized_sha256": "57c3c0572c2dc584fca55e0a8338208b36ec51036e846577645ffc8514199c20",
+      "prompt": "Birthday lock catalog symbol 'watermelon_slice': A triangular watermelon slice with a rind and several seeds.. Draw one centered, isolated, recognizable icon. Use bold, clean, closed black outlines on a plain white background. Use only pure black and pure white: no text, letters, numbers, border, scenery, background objects, shading, gradients, gray, or color. Leave generous white space around the icon.",
+      "prompt_version": "birthday-lock-symbol-prompt-v1",
+      "state": "complete"
+    }
+  },
   "catalog_digest": "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914",
   "deployment": "gpt-image-1.5",
   "manifest_version": "birthday-lock-symbol-manifest-v1",
