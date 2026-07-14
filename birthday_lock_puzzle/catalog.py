@@ -19,9 +19,9 @@ class SymbolSpec:
 
 CATALOG: tuple[SymbolSpec, ...] = (
     SymbolSpec("heart", "Heart", "A bold, symmetrical heart icon with a clean single-line outline."),
-    SymbolSpec("handshake", "Handshake", "Two friendly hands clasping in a clear, centered handshake icon."),
+    SymbolSpec("handshake", "Handshake", "Two childlike, kid-sized hands with rounded friendly proportions shaking in a clear, centered handshake. Avoid adult suit cuffs."),
     SymbolSpec("smiley_face", "Smiley Face", "A round smiling face with two dot eyes and a broad curved smile."),
-    SymbolSpec("star", "Star", "A simple five-point star icon with evenly spaced points."),
+    SymbolSpec("star", "Star", "A clear five-point star with a small number of simple surrounding sparkle marks for a magical feel, remaining a single uncluttered icon."),
     SymbolSpec("flower", "Flower", "A cheerful five-petal flower with a round center and a short stem."),
     SymbolSpec("cake", "Cake", "A small birthday cake with one tier, frosting, and a single candle."),
     SymbolSpec("balloon", "Balloon", "A round party balloon with a tied knot and a short dangling string."),
@@ -39,30 +39,31 @@ CATALOG: tuple[SymbolSpec, ...] = (
     SymbolSpec("ladybug", "Ladybug", "A small ladybug with a round shell, center line, and visible spots."),
     SymbolSpec("bike", "Bike", "A simple bicycle icon with two wheels, a frame, handlebars, and a seat."),
     SymbolSpec("book", "Book", "An open book icon with two outlined pages and a clear center crease."),
-    SymbolSpec("lego_piece", "Lego Piece", "A 2x4 interlocking toy brick with eight studs, shown from a clear angle."),
+    SymbolSpec("lego_piece", "Lego Piece", "Exactly one generic 2-by-4 interlocking toy brick with exactly eight visible round studs in two rows of four, shown from a clear angle. No logo or text; never 2-by-5."),
     SymbolSpec("unicorn", "Unicorn", "A friendly unicorn head with a single horn, mane, and gentle smile."),
     SymbolSpec("mermaid", "Mermaid", "A friendly mermaid with flowing hair and a clearly defined fish tail."),
     SymbolSpec("axolotl", "Axolotl", "A cute axolotl with a rounded body, four legs, and feathery external gills."),
     SymbolSpec("pencil", "Pencil", "A sharpened pencil with a pointed graphite tip, body, and eraser."),
-    SymbolSpec("paper", "Paper", "A single sheet of paper with one folded corner and a clean outline."),
+    SymbolSpec("paper", "Paper", "A clearly recognizable single sheet of paper with one folded corner and a bold black-outline childlike sketch of a friendly dragon on the page. No text, grayscale, scenery, or extra objects."),
     SymbolSpec("rock", "Rock", "A smooth irregular rock with a few simple contour facets."),
     SymbolSpec("scissors", "Scissors", "A pair of open scissors with two blades, two finger loops, and a pivot."),
     SymbolSpec("gem", "Gem", "A faceted gemstone with a symmetric outline and several visible facets."),
 )
 
 CATALOG_IDS: tuple[str, ...] = tuple(item.id for item in CATALOG)
+LEGACY_CATALOG_DIGEST = "6a2806a7dd83fa41f7bd1feef3b6f1a89fd66eae001155ab16a74dd08ea02914"
 
 
 def catalog_digest(catalog: Iterable[SymbolSpec] = CATALOG) -> str:
-    """Return the stable SHA-256 digest of a catalog's ordered definitions."""
+    """Return the stable structural digest for a catalog's ordered symbol IDs."""
 
-    payload = [
-        {"id": item.id, "label": item.label, "icon_prompt": item.icon_prompt}
-        for item in catalog
-    ]
-    encoded = json.dumps(
-        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-    ).encode("utf-8")
+    symbol_ids = tuple(item.id for item in catalog)
+    if symbol_ids == CATALOG_IDS:
+        # Preserve v1 persisted puzzle and asset compatibility as prompts evolve.
+        return LEGACY_CATALOG_DIGEST
+    encoded = json.dumps(symbol_ids, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
     return hashlib.sha256(encoded).hexdigest()
 
 

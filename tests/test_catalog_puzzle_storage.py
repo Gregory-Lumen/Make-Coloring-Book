@@ -1,5 +1,5 @@
 import json
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from itertools import combinations
 from pathlib import Path
 import tempfile
@@ -37,9 +37,25 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(CATALOG_IDS, expected)
         self.assertEqual(len(CATALOG), 30)
         self.assertEqual(CATALOG_DIGEST, catalog_digest())
-        self.assertIn("2x4 interlocking toy brick with eight studs", CATALOG[21].icon_prompt)
+        prompts = {item.id: item.icon_prompt for item in CATALOG}
+        self.assertIn("friendly dragon", prompts["paper"])
+        self.assertIn("exactly eight visible round studs", prompts["lego_piece"])
+        self.assertIn("two rows of four", prompts["lego_piece"])
+        self.assertIn("kid-sized hands", prompts["handshake"])
+        self.assertIn("five-point star", prompts["star"])
+        self.assertIn("surrounding sparkle marks", prompts["star"])
         with self.assertRaises(FrozenInstanceError):
             CATALOG[0].label = "Changed"  # type: ignore[misc]
+
+    def test_catalog_digest_ignores_prompt_changes_but_not_symbol_order(self) -> None:
+        changed_prompt = tuple(
+            replace(item, icon_prompt="New drawing instructions.")
+            if item.id == "paper"
+            else item
+            for item in CATALOG
+        )
+        self.assertEqual(catalog_digest(changed_prompt), CATALOG_DIGEST)
+        self.assertNotEqual(catalog_digest((*CATALOG[1:], CATALOG[0])), CATALOG_DIGEST)
 
 
 class PuzzleTests(unittest.TestCase):

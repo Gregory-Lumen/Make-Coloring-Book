@@ -84,7 +84,7 @@ class SymbolsTests(unittest.TestCase):
                 Path(directory), generator, symbols=("heart", "lego_piece")
             )
             self.assertEqual(len(generator.calls), 2)
-            self.assertIn("2x4", generator.calls[1])
+            self.assertIn("2-by-4", generator.calls[1])
             self.assertTrue(assets["heart"].normalized_path.exists())
             manifest = json.loads((Path(directory) / "manifest.json").read_text())
             self.assertEqual(manifest["assets"]["heart"]["state"], "complete")
