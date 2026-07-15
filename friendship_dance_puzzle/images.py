@@ -125,9 +125,14 @@ class DanceImageSet:
     def poses(self) -> tuple[CandidateRecord, ...]:
         return self.candidates
 def build_pose_prompt(pose: PoseContract) -> str:
+    frog_constraints = (
+        "Exactly one generic stylized human child in a deep frog-like crouch. "
+        "Never draw a frog, animal, mascot, toy, prop, costume, or second figure. "
+        f"{pose.lower_body_action} "
+    ) if pose.move is DanceMove.FROG else ""
     return (
         f"Friendship Dance coloring-page pose {pose.move.value}: {pose.body_action}; "
-        f"{pose.arm_action}; {pose.hand_action}; {pose.orientation.value}. "
+        f"{pose.arm_action}; {pose.hand_action}; {pose.orientation.value}. {frog_constraints}"
         "One centered child silhouette, bold closed black outlines, pure black and "
         "white, isolated on white, no text, scenery, shading, gray, or color."
     )

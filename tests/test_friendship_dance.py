@@ -43,6 +43,7 @@ from friendship_dance_puzzle.dimensions import (
 from friendship_dance_puzzle.image_backend import FixtureDanceBackend
 from friendship_dance_puzzle.images import (
     CacheCorruptionError,
+    build_pose_prompt,
     generate_dance_images,
     normalize_png,
 )
@@ -84,6 +85,21 @@ def test_spec_has_exact_order_and_accessibility_contracts() -> None:
         files("friendship_dance_puzzle").joinpath("data", "spec.json").read_text()
     )
     assert packaged == json.loads(serialize_spec(spec))
+
+
+def test_frog_prompt_requires_one_human_child_without_animal_figures() -> None:
+    frog = next(pose for pose in build_spec().poses if pose.move is DanceMove.FROG)
+    prompt = build_pose_prompt(frog)
+
+    assert frog.body_action == "child in a deep frog-like crouch"
+    assert frog.exclusions == (
+        "no hands on the floor",
+        "no frog, animal, mascot, toy, prop, costume, or second figure",
+    )
+    assert "Exactly one generic stylized human child in a deep frog-like crouch." in prompt
+    assert "Never draw a frog, animal, mascot, toy, prop, costume, or second figure." in prompt
+    assert frog.lower_body_action in prompt
+    assert "pure black and white" in prompt
 
 
 def test_normalization_is_mode_one_and_deterministic() -> None:
