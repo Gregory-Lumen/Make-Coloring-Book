@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping
 
 from .dimensions import SCENE_HEIGHT_MM, SCENE_WIDTH_MM
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 GEOMETRY_SCHEMA_VERSION = SCHEMA_VERSION
 COLUMNS, ROWS = 6, 5
 GRID_ORIGIN_MM = (0.0, 0.0)
@@ -186,7 +186,7 @@ _SHAPES = ("amber", "cobalt", "coral", "jade", "lilac", "saffron", "teal", "viol
 def _connector(seed: str | int, edge_id: str, orientation: str,
                start: Point, end: Point) -> tuple[tuple[CubicSegment, ...], ConnectorParameters]:
     candidate = 0
-    shape_index = int(_u(seed, edge_id, candidate, "shape")) % len(_SHAPES)
+    shape_index = int(_u(seed, edge_id, candidate, "shape") * len(_SHAPES))
     shape = _SHAPES[shape_index]
     polarity = 1 if _u(seed, edge_id, candidate, "polarity") >= 0.5 else -1
     neck = _q(18.0 + 4.0 * _u(seed, edge_id, candidate, "neck_width"))

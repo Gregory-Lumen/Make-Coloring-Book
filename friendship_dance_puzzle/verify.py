@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, UnidentifiedImageError
 
 from .artifact_io import canonical_json, sha256_bytes
+from .geometry_validation import wrong_fit_passes, wrong_fit_rejection_reasons
 from .render_pdf import CALIBRATION_LENGTH_POINTS
 
 
@@ -168,10 +169,26 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
         if rows and set(rows[0]) != {
                 "edge_id", "orientation", "nearest_nonmate_edge_id", "rms_mm",
                 "max_distance_mm", "contiguous_overlap_mm", "normal_mismatch_mm",
-                "both_traversals_pass"}:
+                "both_traversals_pass", "rejection_reasons"}:
             errors.append("wrong-fit CSV has an invalid header")
-        if any(row["both_traversals_pass"] != "false" for row in rows):
-            errors.append("wrong-fit CSV contains an unsafe compatible nonmate")
+        for row in rows:
+            try:
+                values = (
+                    float(row["rms_mm"]),
+                    float(row["max_distance_mm"]),
+                    float(row["contiguous_overlap_mm"]),
+                    float(row["normal_mismatch_mm"]),
+                )
+                passes = wrong_fit_passes(*values)
+                reasons = "|".join(wrong_fit_rejection_reasons(*values))
+                if row["both_traversals_pass"] != str(passes).lower():
+                    errors.append("wrong-fit CSV threshold result does not match displayed metrics")
+                if row["rejection_reasons"] != reasons:
+                    errors.append("wrong-fit CSV rejection reasons do not match displayed metrics")
+                if passes:
+                    errors.append("wrong-fit CSV contains an unsafe compatible nonmate")
+            except (KeyError, ValueError):
+                errors.append("wrong-fit CSV contains non-numeric physical metrics")
     except (UnicodeError, csv.Error, TypeError, ValueError) as error:
         errors.append(f"wrong-fit CSV is invalid: {error}")
     try:

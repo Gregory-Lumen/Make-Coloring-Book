@@ -126,6 +126,7 @@ def _wrong_fit_csv(geometry: Any) -> tuple[str, dict[str, Any]]:
         "contiguous_overlap_mm",
         "normal_mismatch_mm",
         "both_traversals_pass",
+        "rejection_reasons",
     )
     writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
@@ -158,13 +159,14 @@ def _wrong_fit_csv(geometry: Any) -> tuple[str, dict[str, Any]]:
                 "contiguous_overlap_mm": f"{nearest.contiguous_overlap_mm:.6f}",
                 "normal_mismatch_mm": f"{nearest.normal_mismatch_mm:.6f}",
                 "both_traversals_pass": str(nearest.both_traversals_pass).lower(),
+                "rejection_reasons": "|".join(nearest.rejection_reasons),
             }
         )
     summary = {
         "tau_mm": report.tau_mm,
         "sample_step_mm": report.sample_step_mm,
         "minimum_contiguous_overlap_mm": report.min_contiguous_overlap_mm,
-        "normal_mismatch_mm": report.normal_mismatch_mm,
+        "maximum_normal_mismatch_threshold_mm": report.normal_mismatch_mm,
         "frozen_rms_threshold_mm": report.frozen_rms_threshold_mm,
         "unsafe_nonmate_count": len(report.unsafe_nonmates),
     }

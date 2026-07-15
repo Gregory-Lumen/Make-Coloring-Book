@@ -74,6 +74,8 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
     _run(tmp_path, "approve-occurrences", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "generate-geometry")
     _run(tmp_path, "compose-poster")
+    _run(tmp_path, "generate-geometry", "--refresh")
+    _run(tmp_path, "compose-poster", "--refresh")
     _run(tmp_path, "approve-poster", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "make-overlay-review")
     _run(tmp_path, "approve-overlay", "--reviewer", "fixture-reviewer")

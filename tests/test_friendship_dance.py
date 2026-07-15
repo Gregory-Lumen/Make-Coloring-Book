@@ -34,9 +34,12 @@ from friendship_dance_puzzle.geometry import (
     NORMAL_MISMATCH_MM,
 )
 from friendship_dance_puzzle.geometry_validation import (
+    conservative_wrong_fit_measurements,
     sample_edge,
     validate_geometry,
+    wrong_fit_passes,
     wrong_fit_report,
+    wrong_fit_rejection_reasons,
 )
 from friendship_dance_puzzle.dimensions import (
     PIECE_AREA_HEIGHT_MM,
@@ -495,6 +498,33 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
     assert sum(result.accepted for row in wrong_fits.matrix.values()
                for result in row.values()) == 49
     assert wrong_fits.unsafe_nonmates == ()
+    assert len({edge.parameters.shape_code.split("-")[0] for edge in geometry.interior_edges}) > 1
+    for edge_id, row in wrong_fits.matrix.items():
+        for other_id, result in row.items():
+            if edge_id == other_id or not result.compatible:
+                continue
+            assert result.both_traversals_pass == wrong_fit_passes(
+                result.rms_mm,
+                result.max_distance_mm,
+                result.contiguous_overlap_mm,
+                result.normal_mismatch_mm,
+            )
+            assert result.rejection_reasons == wrong_fit_rejection_reasons(
+                result.rms_mm,
+                result.max_distance_mm,
+                result.contiguous_overlap_mm,
+                result.normal_mismatch_mm,
+            )
+
+    conservative = conservative_wrong_fit_measurements(
+        (0.01, 0.5, 30.0, 1.0),
+        (0.01, 0.5, 10.0, 1.0),
+    )
+    assert conservative[2] == 10.0
+    assert not wrong_fit_passes(*conservative)
+    assert wrong_fit_rejection_reasons(*conservative) == (
+        "contiguous_overlap_mm_below_threshold",
+    )
 
 
 @pytest.mark.parametrize("seed", [f"stress-{index}" for index in range(8)])
@@ -516,6 +546,25 @@ def test_poster_content_and_fixture_pdf() -> None:
     assert [placement.name for placement in poster.geometry.figures[:6]] == [
         "Stomp", "Clap", "Strong", "Frog", "Jump", "Hooray"
     ]
+    assert poster.geometry.common_ink_height_mm > 100
+    assert all(
+        placement.rect.height_mm == poster.geometry.common_ink_height_mm
+        for placement in poster.geometry.figures
+    )
+    assert max(
+        placement.rect.width_mm for placement in poster.geometry.figures
+    ) == pytest.approx(poster.geometry.max_ink_width_mm)
+    assert poster.geometry.figures[2].rect.right_mm < poster.geometry.center_seam_mm
+    assert [item["asset_id"] for item in poster.manifest.motif_bindings] == [
+        "sun", "rainbow", "heart", "star",
+    ]
+    assert all(
+        item["sha256"] == motif.sha256
+        for item, motif in zip(poster.manifest.motif_bindings, poster.motifs)
+    )
+    assert 'stroke="black"' in poster.svg
+    assert ">01<" not in poster.svg
+    assert ">1<" in poster.svg
     preview = render_preview_png(poster)
     review = make_overlay_review(
         preview,
@@ -529,7 +578,7 @@ def test_poster_content_and_fixture_pdf() -> None:
         == MIN_CONTIGUOUS_OVERLAP_MM
     )
     assert (
-        geometry_report["wrong_fit"]["normal_mismatch_mm"]
+        geometry_report["wrong_fit"]["maximum_normal_mismatch_threshold_mm"]
         == NORMAL_MISMATCH_MM
     )
     pdf = build_pdf(review, poster)

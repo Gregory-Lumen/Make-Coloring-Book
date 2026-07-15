@@ -462,14 +462,15 @@ def _geometry(args: argparse.Namespace) -> int:
     validate_geometry(geometry, strict=True)
     if wrong_fit_report(geometry).unsafe_nonmates:
         raise PipelineError("generated geometry has unsafe compatible nonmate edges")
-    _write_once(root / "geometry.json", (serialize_geometry(geometry) + "\n").encode())
+    writer = _write_explicit if args.refresh else _write_once
+    writer(root / "geometry.json", (serialize_geometry(geometry) + "\n").encode())
     manifest = make_asset_manifest(
         "geometry-v1",
         (AssetRecord("geometry", AssetRole.OTHER, "geometry.json",
                      sha256_bytes((serialize_geometry(geometry) + "\n").encode()),
                      "application/json"),),
         model="geometry", api_version="offline", normalizer_version="geometry-v1")
-    _write_manifest(root, "geometry-manifest.json", manifest)
+    _write_manifest(root, "geometry-manifest.json", manifest, replace=args.refresh)
     publish_stage(root, "geometry", "geometry-manifest.json", manifest)
     print("Geometry ready")
     return 0
@@ -511,9 +512,10 @@ def _poster(args: argparse.Namespace) -> int:
     )
     poster = compose_poster(assets, spec=spec)
     validate_content(poster, strict=True)
-    _write_once(root / "poster.json", (serialize_poster(poster) + "\n").encode())
-    _write_once(root / "poster.svg", render_poster_svg(poster).encode())
-    _write_once(root / "poster.png", render_preview_png(poster))
+    writer = _write_explicit if args.refresh else _write_once
+    writer(root / "poster.json", (serialize_poster(poster) + "\n").encode())
+    writer(root / "poster.svg", render_poster_svg(poster).encode())
+    writer(root / "poster.png", render_preview_png(poster))
     files = ("poster.json", "poster.svg", "poster.png")
     manifest = make_asset_manifest(
         "poster-v1", tuple(AssetRecord(name, AssetRole.POSTER, name,
@@ -521,7 +523,7 @@ def _poster(args: argparse.Namespace) -> int:
                                        _media_type(name))
                            for name in files),
         model="poster", api_version="offline", normalizer_version="poster-v1")
-    _write_manifest(root, "poster-manifest.json", manifest)
+    _write_manifest(root, "poster-manifest.json", manifest, replace=args.refresh)
     publish_stage(root, "poster", "poster-manifest.json", manifest)
     print("Poster ready")
     return 0
@@ -707,6 +709,12 @@ def _parser() -> argparse.ArgumentParser:
                 "--refresh",
                 action="store_true",
                 help="Explicitly rebuild and republish the current stage review sheet.",
+            )
+        if name in {"generate-geometry", "compose-poster"}:
+            command.add_argument(
+                "--refresh",
+                action="store_true",
+                help="Explicitly replace and republish the current unapproved stage.",
             )
         command.set_defaults(handler=handler)
     canonical = commands.add_parser("generate-canonicals")

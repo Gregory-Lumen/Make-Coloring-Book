@@ -246,6 +246,15 @@ class WrongFitResult:
     @property
     def passes(self) -> bool:
         return self.accepted
+
+    @property
+    def rejection_reasons(self) -> tuple[str, ...]:
+        return wrong_fit_rejection_reasons(
+            self.rms_mm,
+            self.max_distance_mm,
+            self.contiguous_overlap_mm,
+            self.normal_mismatch_mm,
+        )
 @dataclass(frozen=True)
 class WrongFitReport:
     edge_ids: tuple[str, ...]
@@ -309,6 +318,51 @@ def _one_direction(
             run = 0.0
     rms = math.sqrt(squared_total / len(first))
     return rms, maximum, best, maximum_normal
+
+
+def wrong_fit_rejection_reasons(
+    rms_mm: float,
+    max_distance_mm: float,
+    contiguous_overlap_mm: float,
+    normal_mismatch_mm: float,
+) -> tuple[str, ...]:
+    """Describe every physical threshold that rejects a comparable nonmate."""
+    reasons: list[str] = []
+    if rms_mm > FROZEN_RMS_THRESHOLD_MM:
+        reasons.append("rms_mm_above_threshold")
+    if max_distance_mm > TAU_MM:
+        reasons.append("max_distance_mm_above_threshold")
+    if contiguous_overlap_mm < MIN_CONTIGUOUS_OVERLAP_MM:
+        reasons.append("contiguous_overlap_mm_below_threshold")
+    if normal_mismatch_mm > NORMAL_MISMATCH_MM:
+        reasons.append("normal_mismatch_mm_above_threshold")
+    return tuple(reasons)
+
+
+def wrong_fit_passes(
+    rms_mm: float,
+    max_distance_mm: float,
+    contiguous_overlap_mm: float,
+    normal_mismatch_mm: float,
+) -> bool:
+    return not wrong_fit_rejection_reasons(
+        rms_mm, max_distance_mm, contiguous_overlap_mm, normal_mismatch_mm
+    )
+
+
+def conservative_wrong_fit_measurements(
+    forward: tuple[float, float, float, float],
+    backward: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Combine both traversals without hiding the weaker overlap measurement."""
+    return (
+        max(forward[0], backward[0]),
+        max(forward[1], backward[1]),
+        min(forward[2], backward[2]),
+        max(forward[3], backward[3]),
+    )
+
+
 def _fit(
     left: EdgeRecord,
     right: EdgeRecord,
@@ -332,16 +386,8 @@ def _fit(
         reversed_samples[left.edge_id],
         reversed_samples[right.edge_id],
     )
-    values = tuple(max(a, b) for a, b in zip(forward, backward))
-    def passes(measurements: tuple[float, float, float, float]) -> bool:
-        return (
-            measurements[0] <= FROZEN_RMS_THRESHOLD_MM
-            and measurements[1] <= TAU_MM
-            and measurements[2] >= MIN_CONTIGUOUS_OVERLAP_MM
-            and measurements[3] <= NORMAL_MISMATCH_MM
-        )
-
-    both_pass = passes(forward) and passes(backward)
+    values = conservative_wrong_fit_measurements(forward, backward)
+    both_pass = wrong_fit_passes(*values)
     accepted = left.edge_id == right.edge_id and both_pass
     return WrongFitResult(left.edge_id, right.edge_id, accepted, values[0], values[1],
                           values[2], values[3], both_pass, True)
