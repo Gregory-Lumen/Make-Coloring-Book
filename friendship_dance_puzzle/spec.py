@@ -81,6 +81,13 @@ class MoveOccurrence:
 
 
 @dataclass(frozen=True)
+class OccurrenceRenderingContract:
+    occurrence: int
+    version: str
+    instruction: str
+
+
+@dataclass(frozen=True)
 class FriendshipDanceSpec:
     schema_version: int
     spec_version: str
@@ -88,6 +95,7 @@ class FriendshipDanceSpec:
     profiles: tuple[ChildProfile, ...]
     poses: tuple[PoseContract, ...]
     occurrences: tuple[MoveOccurrence, ...]
+    rendering_contracts: tuple[OccurrenceRenderingContract, ...]
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -133,6 +141,14 @@ class FriendshipDanceSpec:
                     },
                 }
                 for occurrence in self.occurrences
+            ],
+            "rendering_contracts": [
+                {
+                    "occurrence": contract.occurrence,
+                    "version": contract.version,
+                    "instruction": contract.instruction,
+                }
+                for contract in self.rendering_contracts
             ],
         }
 
@@ -266,23 +282,87 @@ POSE_CONTRACTS: Final[tuple[PoseContract, ...]] = (
 
 
 CHILD_PROFILES: Final[tuple[ChildProfile, ...]] = (
-    ChildProfile("child-01", "Ari", "girl", "deep brown skin, short coiled hair"),
+    ChildProfile("child-01", "Ari", "girl", "short tightly coiled hair, rounded face, striped T-shirt and shorts"),
     ChildProfile("child-02", "Bea", "boy", "light brown skin, straight black bob"),
     ChildProfile("child-03", "Casey", "girl", "freckled fair skin, auburn curls"),
-    ChildProfile("child-04", "Dev", "boy", "warm brown skin, close-cropped dark hair"),
+    ChildProfile("child-04", "Dev", "boy", "close-cropped hair, rounded face, T-shirt and sneakers"),
     ChildProfile("child-05", "Eli", "girl", "tan skin, long dark braid"),
-    ChildProfile("child-06", "Fin", "boy", "dark skin, round glasses, wavy hair"),
-    ChildProfile("child-07", "Gia", "girl", "golden skin, shoulder-length dark curls"),
+    ChildProfile("child-06", "Fin", "boy", "round glasses, wavy hair, oval face, T-shirt and trousers"),
+    ChildProfile("child-07", "Gia", "girl", "shoulder-length curls, heart-shaped face, simple T-shirt and skirt"),
     ChildProfile("child-08", "Hana", "boy", "pale skin, straight sandy hair"),
-    ChildProfile("child-09", "Ira", "girl", "brown skin, two puff ponytails"),
+    ChildProfile("child-09", "Ira", "girl", "two puff ponytails, round face, T-shirt and leggings"),
     ChildProfile("child-10", "Jules", "boy", "olive skin, thick dark waves"),
-    ChildProfile("child-11", "Kai", "girl", "medium brown skin, short locs"),
+    ChildProfile("child-11", "Kai", "girl", "short locs, oval face, T-shirt and shorts"),
     ChildProfile("child-12", "Lee", "boy", "fair skin, soft red curls"),
-    ChildProfile("child-13", "Mina", "girl", "light brown skin, long black braid",
+    ChildProfile("child-13", "Mina", "girl", "long black braid, oval face, clearly visible hearing aid",
                  hearing_aid=True),
-    ChildProfile("child-14", "Noor", "boy", "deep brown skin, short twists"),
-    ChildProfile("child-15", "Owen", "boy", "warm tan skin, wavy brown hair",
+    ChildProfile("child-14", "Noor", "boy", "short twists, rounded face, T-shirt and trousers"),
+    ChildProfile("child-15", "Owen", "boy", "wavy brown hair, gentle face, hoodie and trousers",
                  support=BodySupport.SEATED, wheelchair=True),
+)
+
+
+OUTLINE_SKIN_RENDERING = (
+    "Preserve the child's identity through respectful outline-visible hair texture and style, "
+    "facial structure and features, body proportions, and ordinary clothing details; never "
+    "stereotype or use costume as ethnicity. All exposed skin on the face, neck, arms, hands, "
+    "and legs must remain white unfilled paper bounded by clean outlines. Never use solid-black "
+    "skin, dark skin fill, a silhouette, large filled face or limb regions, grayscale, or hatching."
+)
+
+OCCURRENCE_RENDERING_CONTRACTS: Final[tuple[OccurrenceRenderingContract, ...]] = (
+    OccurrenceRenderingContract(
+        1,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        2,
+        "outline-skin-v1",
+        "Exactly one human child total. Replace the reference child's identity; never add a "
+        "second child, comparison figure, helper, reflection, or duplicate body. Keep the "
+        "hearing aid clearly visible and preserve the active full-body clap pose. "
+        f"{OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        3,
+        "outline-skin-v1",
+        "Exactly one child total, seated in exactly one fully visible wheelchair. Transform or "
+        "replace the reference child rather than adding a wheelchair child beside it. Never add "
+        "a standing child, helper, duplicate, or second figure. Preserve the subject-right arm "
+        "up and subject-left arm down strong pose. "
+        f"{OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        4,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        6,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        7,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        9,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        11,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
+    OccurrenceRenderingContract(
+        14,
+        "outline-skin-v1",
+        f"Exactly one human child total. {OUTLINE_SKIN_RENDERING}",
+    ),
 )
 
 
@@ -331,7 +411,7 @@ def build_spec() -> FriendshipDanceSpec:
 
     return FriendshipDanceSpec(
         SCHEMA_VERSION, SPEC_VERSION, HOORAY, CHILD_PROFILES, POSE_CONTRACTS,
-        _make_occurrences(),
+        _make_occurrences(), OCCURRENCE_RENDERING_CONTRACTS,
     )
 
 
@@ -342,6 +422,14 @@ def validate_spec(spec: FriendshipDanceSpec) -> None:
         raise ValueError("the printed celebration must be exactly Hooray!")
     if len(spec.profiles) != 15 or len(spec.poses) != 9 or len(spec.occurrences) != 15:
         raise ValueError("Friendship Dance requires 15 profiles, 9 poses, and 15 occurrences")
+    expected_rendering_contracts = {1, 2, 3, 4, 6, 7, 9, 11, 14}
+    if (
+        len(spec.rendering_contracts) != len(expected_rendering_contracts)
+        or {item.occurrence for item in spec.rendering_contracts} != expected_rendering_contracts
+    ):
+        raise ValueError("rendering contracts must cover the rejected occurrence set")
+    if any(not item.version or not item.instruction for item in spec.rendering_contracts):
+        raise ValueError("rendering contracts require a version and instruction")
     if tuple(item.move for item in spec.occurrences) != MOVE_ORDER:
         raise ValueError("occurrence move order is not the canonical order")
     if tuple(item.occurrence for item in spec.occurrences) != tuple(range(1, 16)):
@@ -411,11 +499,68 @@ def spec_digest(spec: FriendshipDanceSpec | None = None) -> str:
     return sha256_text(serialize_spec(spec))
 
 
+def canonical_spec_slice_digest(spec: FriendshipDanceSpec | None = None) -> str:
+    from .artifact_io import canonical_json, sha256_text
+
+    value = spec or build_spec()
+    validate_spec(value)
+    return sha256_text(canonical_json({"poses": value.as_dict()["poses"]}))
+
+
+def occurrence_rendering_contract(
+    spec: FriendshipDanceSpec, occurrence: MoveOccurrence
+) -> OccurrenceRenderingContract | None:
+    return next(
+        (item for item in spec.rendering_contracts if item.occurrence == occurrence.occurrence),
+        None,
+    )
+
+
+def occurrence_spec_slice_digest(
+    spec: FriendshipDanceSpec, occurrence: MoveOccurrence
+) -> str:
+    from .artifact_io import canonical_json, sha256_text
+
+    profiles = {item.profile_id: item for item in spec.profiles}
+    selected = [profiles[item] for item in occurrence.metadata.profile_ids]
+    contract = occurrence_rendering_contract(spec, occurrence)
+    value = {
+        "occurrence": {
+            "occurrence": occurrence.occurrence,
+            "move": occurrence.move.value,
+            "metadata": {
+                "profile_ids": list(occurrence.metadata.profile_ids),
+                "orientation": occurrence.metadata.orientation.value,
+                "accessibility_note": occurrence.metadata.accessibility_note,
+                "lower_body_adaptation": occurrence.metadata.lower_body_adaptation,
+            },
+        },
+        "profiles": [
+            {
+                "profile_id": profile.profile_id,
+                "name": profile.name,
+                "gender": profile.gender,
+                "feature_description": profile.feature_description,
+                "support": profile.support.value,
+                "wheelchair": profile.wheelchair,
+                "hearing_aid": profile.hearing_aid,
+            }
+            for profile in selected
+        ],
+        "rendering_contract": None if contract is None else {
+            "version": contract.version,
+            "instruction": contract.instruction,
+        },
+    }
+    return sha256_text(canonical_json(value))
+
+
 DanceMoveName = DanceMove
 Move = DanceMove
 Orientation = SubjectOrientation
 Pose = PoseContract
 Child = ChildProfile
+OccurrenceContract = OccurrenceRenderingContract
 POSES = POSE_CONTRACTS
 PROFILES = CHILD_PROFILES
 OCCURRENCES = build_spec().occurrences

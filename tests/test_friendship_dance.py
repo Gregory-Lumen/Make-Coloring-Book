@@ -45,6 +45,7 @@ from friendship_dance_puzzle.dimensions import (
 from friendship_dance_puzzle.image_backend import FixtureDanceBackend
 from friendship_dance_puzzle.images import (
     CANONICAL_FIGURE_CONSTRAINTS,
+    OCCURRENCE_PROMPT_VERSION,
     PROMPT_VERSION,
     SHARED_COLORING_STYLE,
     CacheCorruptionError,
@@ -67,6 +68,7 @@ from friendship_dance_puzzle.spec import (
     MOVE_ORDER,
     SubjectOrientation,
     build_spec,
+    occurrence_rendering_contract,
     move_label,
     serialize_spec,
     validate_spec,
@@ -162,6 +164,33 @@ def test_occurrence_prompt_preserves_profile_adaptations() -> None:
     assert "No chair, wheelchair, or mobility aid." in spin_prompt
 
 
+def test_rejected_occurrence_profiles_require_unfilled_outline_skin() -> None:
+    spec = build_spec()
+    contracts = {item.occurrence: item for item in spec.rendering_contracts}
+    corrected = (1, 2, 3, 4, 6, 7, 9, 11, 14)
+
+    assert tuple(contracts) == corrected
+    for occurrence in spec.occurrences:
+        contract = occurrence_rendering_contract(spec, occurrence)
+        prompt = build_occurrence_prompt(spec, occurrence)
+        if occurrence.occurrence in corrected:
+            assert contract is not None
+            assert contract.version == "outline-skin-v1"
+            assert contract.instruction in prompt
+            assert "All exposed skin" in prompt
+            assert "white unfilled paper" in prompt
+            assert "solid-black skin" in prompt
+            assert "stereotype or use costume as ethnicity" in prompt
+        else:
+            assert contract is None
+            assert "white unfilled paper" not in prompt
+
+    assert "hearing aid clearly visible" in contracts[2].instruction
+    assert "Exactly one human child total" in contracts[2].instruction
+    assert "exactly one fully visible wheelchair" in contracts[3].instruction
+    assert "Never add a standing child" in contracts[3].instruction
+
+
 def test_normalization_is_mode_one_and_deterministic() -> None:
     source = Image.new("RGBA", (1024, 1536), (255, 255, 255, 0))
     draw = ImageDraw.Draw(source)
@@ -221,6 +250,11 @@ def test_image_generation_resumes_and_detects_corruption(tmp_path: Path) -> None
             assert sha256(raw).hexdigest() == record["raw_sha256"]
             assert raw in backend.provider_outputs
             assert raw != normalized
+    for record in cache["occurrences"].values():
+        assert record["prompt_sha256"]
+        assert record["spec_slice_sha256"]
+        assert record["contract_version"]
+        assert record["backend_cache_id"]
 
     generate_dance_images(tmp_path, backend)
     assert (backend.generated, backend.edited) == (9, 15)
@@ -237,7 +271,7 @@ def test_image_generation_resumes_and_detects_corruption(tmp_path: Path) -> None
         generate_dance_images(tmp_path, backend)
 
 
-def test_canonical_cache_invalidates_for_prompt_and_spec_versions(
+def test_cache_identity_is_surgical_for_occurrence_profile_changes(
     tmp_path: Path, monkeypatch
 ) -> None:
     class CountingBackend(FixtureDanceBackend):
@@ -260,13 +294,85 @@ def test_canonical_cache_invalidates_for_prompt_and_spec_versions(
 
     monkeypatch.setattr(image_module, "PROMPT_VERSION", "friendship-dance-canonical-prompt-test")
     generate_dance_images(tmp_path, backend)
+    assert (backend.generated, backend.edited) == (18, 15)
+
+    monkeypatch.setattr(
+        image_module,
+        "OCCURRENCE_PROMPT_VERSION",
+        "friendship-dance-occurrence-prompt-test",
+    )
+    generate_dance_images(tmp_path, backend)
     assert (backend.generated, backend.edited) == (18, 30)
 
     spec = build_spec()
-    updated_profile = replace(spec.profiles[0], name="Updated canonical profile")
+    cache_before = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    unaffected_before = dict(cache_before["occurrences"]["5"])
+    updated_profile = replace(spec.profiles[0], name="Updated occurrence profile")
     updated_spec = replace(spec, profiles=(updated_profile, *spec.profiles[1:]))
     generate_dance_images(tmp_path, backend, spec=updated_spec)
-    assert (backend.generated, backend.edited) == (27, 45)
+    assert (backend.generated, backend.edited) == (18, 31)
+    cache_after = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    unaffected_after = cache_after["occurrences"]["5"]
+    assert {
+        key: unaffected_after[key]
+        for key in ("path", "sha256", "raw_path", "raw_sha256", "reference_sha256")
+    } == {
+        key: unaffected_before[key]
+        for key in ("path", "sha256", "raw_path", "raw_sha256", "reference_sha256")
+    }
+
+
+def test_legacy_occurrence_cache_is_migrated_without_regenerating_unaffected_assets(
+    tmp_path: Path,
+) -> None:
+    class CountingBackend(FixtureDanceBackend):
+        def __init__(self) -> None:
+            self.generated = 0
+            self.edited = 0
+
+        def generate_image(self, prompt: str, size: str = "1024x1536") -> bytes:
+            self.generated += 1
+            return super().generate_image(prompt, size)
+
+        def edit_image(self, reference_png: bytes, prompt: str,
+                       size: str = "1024x1536") -> bytes:
+            self.edited += 1
+            return super().edit_image(reference_png, prompt, size)
+
+    backend = CountingBackend()
+    generate_dance_images(tmp_path, backend)
+    cache_path = tmp_path / "manifest.json"
+    cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    legacy = cache["occurrences"]["5"]
+    legacy.pop("prompt_sha256")
+    legacy.pop("spec_slice_sha256")
+    legacy.pop("contract_version")
+    legacy.pop("backend_cache_id")
+    occurrence = build_spec().occurrences[4]
+    prompt = build_occurrence_prompt(build_spec(), occurrence)
+    identity = backend.identity
+    legacy["cache_key"] = sha256(
+        (
+            f"occurrence|{identity.cache_id}|friendship-dance-mode1-v1|"
+            f"friendship-dance-canonical-prompt-v2|"
+            f"1a3e8d84aee32c71ca618ee03a4f9b9ccf9e1274024dd270b8420f3b71a56ff0|"
+            f"5|{legacy['reference_sha256']}|{prompt}"
+        ).encode("utf-8")
+    ).hexdigest()
+    cache_path.write_text(json.dumps(cache), encoding="utf-8")
+
+    generate_dance_images(tmp_path, backend, regenerate_occurrences=(1,))
+    assert (backend.generated, backend.edited) == (9, 16)
+    migrated = json.loads(cache_path.read_text(encoding="utf-8"))["occurrences"]["5"]
+    assert migrated["path"] == legacy["path"]
+    assert migrated["sha256"] == legacy["sha256"]
+    assert migrated["raw_path"] == legacy["raw_path"]
+    assert migrated["raw_sha256"] == legacy["raw_sha256"]
+    assert migrated["prompt_sha256"]
+    assert migrated["spec_slice_sha256"]
+    assert migrated["contract_version"] == "occurrence-contract-v1"
+    assert migrated["backend_cache_id"] == identity.cache_id
+    assert OCCURRENCE_PROMPT_VERSION
 
 
 def test_custom_output_raw_responses_are_ignored() -> None:

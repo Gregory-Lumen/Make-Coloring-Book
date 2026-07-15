@@ -21,16 +21,21 @@ from .spec import (
     MoveOccurrence,
     PoseContract,
     build_spec,
+    canonical_spec_slice_digest,
     move_label,
-    spec_digest,
+    occurrence_rendering_contract,
+    occurrence_spec_slice_digest,
     validate_spec,
 )
 CANONICAL_DIMENSIONS = (FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX)
 NORMALIZATION_THRESHOLD = 200
 NORMALIZATION_VERSION = "friendship-dance-mode1-v1"
 PROMPT_VERSION = "friendship-dance-canonical-prompt-v2"
+OCCURRENCE_PROMPT_VERSION = "friendship-dance-occurrence-prompt-v3"
 CACHE_SCHEMA_VERSION = 2
 MIN_FRAME_MARGIN = 16
+LEGACY_FULL_SPEC_DIGEST = "1a3e8d84aee32c71ca618ee03a4f9b9ccf9e1274024dd270b8420f3b71a56ff0"
+BASE_OCCURRENCE_CONTRACT_VERSION = "occurrence-contract-v1"
 SHARED_COLORING_STYLE = (
     "Movement and readability are the emphasis: use an energetic action pose with visibly "
     "engaged joints and torso, dynamic asymmetry or weight shift where appropriate, and a "
@@ -171,12 +176,14 @@ def build_occurrence_prompt(spec: FriendshipDanceSpec, occurrence: MoveOccurrenc
         if any(profiles[item].wheelchair for item in occurrence.metadata.profile_ids)
         else "No chair, wheelchair, or mobility aid. "
     )
+    contract = occurrence_rendering_contract(spec, occurrence)
+    correction = f"{contract.instruction} " if contract else ""
     return (
         f"Friendship Dance occurrence {occurrence.occurrence}, {occurrence.move.value}. "
         f"Subject details: {descriptions}. {occurrence.metadata.orientation.value}. "
         f"{occurrence.metadata.accessibility_note} {occurrence.metadata.lower_body_adaptation} "
         "Preserve the approved pose reference's full-body framing and action. "
-        f"{mobility}{SHARED_COLORING_STYLE}"
+        f"{mobility}{correction}{SHARED_COLORING_STYLE}"
     )
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -306,7 +313,7 @@ def generate_dance_images(
     """Resume a cache, regenerating only missing, corrupt, or targeted records."""
     dance_spec = spec or build_spec()
     validate_spec(dance_spec)
-    dance_spec_digest = spec_digest(dance_spec)
+    canonical_slice_digest = canonical_spec_slice_digest(dance_spec)
     service = backend or LazyAzureImageBackend()
     identity = _identity(service)
     root = Path(output_dir)
@@ -343,7 +350,7 @@ def generate_dance_images(
         prompt = build_pose_prompt(pose)
         key = _digest(
             f"candidate|{identity.cache_id}|{NORMALIZATION_VERSION}|{PROMPT_VERSION}|"
-            f"{dance_spec_digest}|{prompt}"
+            f"{canonical_slice_digest}|{prompt}"
         )
         entry = old_index["candidates"].get(pose.move.value)
         cached = _entry_path(root, entry, "candidates")
@@ -355,7 +362,13 @@ def generate_dance_images(
             digest_key="raw_sha256",
         )
         path, expected = cached if cached else (root / "candidates" / "missing.png", "")
-        usable = isinstance(entry, dict) and entry.get("cache_key") == key
+        legacy_key = _digest(
+            f"candidate|{identity.cache_id}|{NORMALIZATION_VERSION}|{PROMPT_VERSION}|"
+            f"{LEGACY_FULL_SPEC_DIGEST}|{prompt}"
+        )
+        current_key = isinstance(entry, dict) and entry.get("cache_key") == key
+        legacy_key_matches = isinstance(entry, dict) and entry.get("cache_key") == legacy_key
+        usable = current_key or legacy_key_matches
         normalized = None
         raw_path: Path | None = None
         raw_digest = ""
@@ -385,18 +398,27 @@ def generate_dance_images(
         digest = hashlib.sha256(normalized).hexdigest()
         candidates[pose.move] = CandidateRecord(pose.move, prompt, key, path, digest, digest)
         candidate_data[pose.move] = normalized
-        old_index["candidates"][pose.move.value] = {"path": path.name, "sha256": digest,
-                                                     "cache_key": key, "raw_path": raw_path.name,
-                                                     "raw_sha256": raw_digest}
+        old_index["candidates"][pose.move.value] = {
+            "path": path.name,
+            "sha256": digest,
+            "cache_key": entry["cache_key"] if legacy_key_matches else key,
+            "raw_path": raw_path.name,
+            "raw_sha256": raw_digest,
+        }
         _atomic_json(index_path, old_index)
     occurrences: list[OccurrenceRecord] = []
     occurrence_data: dict[int, bytes] = {}
     for item in dance_spec.occurrences if include_occurrences else ():
         reference = candidates[item.move]
         prompt = build_occurrence_prompt(dance_spec, item)
+        prompt_sha256 = _digest(prompt)
+        spec_slice_sha256 = occurrence_spec_slice_digest(dance_spec, item)
+        contract = occurrence_rendering_contract(dance_spec, item)
+        contract_version = contract.version if contract else BASE_OCCURRENCE_CONTRACT_VERSION
         key = _digest(
-            f"occurrence|{identity.cache_id}|{NORMALIZATION_VERSION}|{PROMPT_VERSION}|"
-            f"{dance_spec_digest}|{item.occurrence}|{reference.sha256}|{prompt}"
+            f"occurrence|{identity.cache_id}|{NORMALIZATION_VERSION}|"
+            f"{OCCURRENCE_PROMPT_VERSION}|{contract_version}|{spec_slice_sha256}|"
+            f"{item.occurrence}|{reference.sha256}|{prompt_sha256}"
         )
         entry = old_index["occurrences"].get(str(item.occurrence))
         cached = _entry_path(root, entry, "occurrences")
@@ -408,8 +430,26 @@ def generate_dance_images(
             digest_key="raw_sha256",
         )
         path, expected = cached if cached else (root / "occurrences" / "missing.png", "")
-        usable = (isinstance(entry, dict) and entry.get("cache_key") == key
-                  and entry.get("reference_sha256") == reference.sha256)
+        legacy_key = _digest(
+            f"occurrence|{identity.cache_id}|{NORMALIZATION_VERSION}|{PROMPT_VERSION}|"
+            f"{LEGACY_FULL_SPEC_DIGEST}|{item.occurrence}|{reference.sha256}|{prompt}"
+        )
+        current_key = (
+            isinstance(entry, dict)
+            and entry.get("cache_key") == key
+            and entry.get("prompt_sha256") == prompt_sha256
+            and entry.get("spec_slice_sha256") == spec_slice_sha256
+            and entry.get("contract_version") == contract_version
+            and entry.get("backend_cache_id") == identity.cache_id
+        )
+        legacy_key_matches = (
+            isinstance(entry, dict) and entry.get("cache_key") == legacy_key
+        )
+        usable = (
+            (current_key or legacy_key_matches)
+            and isinstance(entry, dict)
+            and entry.get("reference_sha256") == reference.sha256
+        )
         normalized = None
         raw_path: Path | None = None
         raw_digest = ""
@@ -438,9 +478,16 @@ def generate_dance_images(
         occurrences.append(record)
         occurrence_data[item.occurrence] = normalized
         old_index["occurrences"][str(item.occurrence)] = {
-            "path": path.name, "sha256": digest, "cache_key": key,
-            "reference_sha256": reference.sha256, "raw_path": raw_path.name,
+            "path": path.name,
+            "sha256": digest,
+            "cache_key": entry["cache_key"] if legacy_key_matches else key,
+            "reference_sha256": reference.sha256,
+            "raw_path": raw_path.name,
             "raw_sha256": raw_digest,
+            "prompt_sha256": prompt_sha256,
+            "spec_slice_sha256": spec_slice_sha256,
+            "contract_version": contract_version,
+            "backend_cache_id": identity.cache_id,
         }
         _atomic_json(index_path, old_index)
     canonical = tuple(candidates[pose.move] for pose in dance_spec.poses)
