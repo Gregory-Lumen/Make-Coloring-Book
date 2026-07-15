@@ -702,6 +702,12 @@ def _parser() -> argparse.ArgumentParser:
     for name, handler in handlers.items():
         command = commands.add_parser(name)
         common(command)
+        if name in {"make-canonical-sheet", "make-occurrence-sheet"}:
+            command.add_argument(
+                "--refresh",
+                action="store_true",
+                help="Explicitly rebuild and republish the current stage review sheet.",
+            )
         command.set_defaults(handler=handler)
     canonical = commands.add_parser("generate-canonicals")
     common(canonical, True)
@@ -717,9 +723,20 @@ def _parser() -> argparse.ArgumentParser:
 def _existing_sheet(args: argparse.Namespace, kind: str) -> int:
     root = _root(args)
     name = "canonical-sheet.png" if kind == "canonical" else "occurrence-sheet.png"
-    manifest = _manifest(
-        root, "canonical-manifest.json" if kind == "canonical" else "occurrence-manifest.json",
-        CANONICAL_COUNT if kind == "canonical" else OCCURRENCE_COUNT)
+    manifest_name = (
+        "canonical-manifest.json" if kind == "canonical" else "occurrence-manifest.json"
+    )
+    count = CANONICAL_COUNT if kind == "canonical" else OCCURRENCE_COUNT
+    if args.refresh:
+        path = root / manifest_name
+        if not path.is_file():
+            raise PipelineError(f"missing upstream stage: {path}")
+        manifest = load_manifest(path)
+        verify_manifest_assets(manifest, root)
+        if len(manifest.assets) != count:
+            raise PipelineError(f"incomplete stage {manifest_name}: expected {count} assets")
+    else:
+        manifest = _manifest(root, manifest_name, count)
     if kind == "canonical":
         data = canonical_contact_sheet_bytes({
             item.asset_id: (root / item.path).read_bytes() for item in manifest.assets})
@@ -728,7 +745,10 @@ def _existing_sheet(args: argparse.Namespace, kind: str) -> int:
             number: (root / item.path).read_bytes()
             for number, item in _occurrence_records(manifest).items()
         }, labels=_occurrence_labels())
-    _write_once(root / name, data)
+    writer = _write_explicit if args.refresh else _write_once
+    writer(root / name, data)
+    stage, _ = STAGE_BY_MANIFEST[manifest_name]
+    publish_stage(root, stage, manifest_name, manifest, extra_paths=(name,))
     print(f"Sheet ready: {root / name}")
     return 0
 

@@ -68,6 +68,9 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
     assert (tmp_path / "occurrence-sheet.png").read_bytes() == expected_occurrence_sheet
     assert occurrence_labels[3] == "Occurrence 03: Strong (child-15)"
     assert occurrence_labels[6] == "Occurrence 06: Hooray (child-06)"
+    (tmp_path / "occurrence-sheet.png").write_bytes(b"stale")
+    _run(tmp_path, "make-occurrence-sheet", "--refresh")
+    assert (tmp_path / "occurrence-sheet.png").read_bytes() == expected_occurrence_sheet
     _run(tmp_path, "approve-occurrences", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "generate-geometry")
     _run(tmp_path, "compose-poster")
