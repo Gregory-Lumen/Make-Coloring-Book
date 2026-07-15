@@ -254,7 +254,7 @@ def test_image_generation_resumes_and_detects_corruption(tmp_path: Path) -> None
         assert record["prompt_sha256"]
         assert record["spec_slice_sha256"]
         assert record["contract_version"]
-        assert record["backend_cache_id"]
+        assert record["backend_cache_id"] == backend.identity.cache_id
 
     generate_dance_images(tmp_path, backend)
     assert (backend.generated, backend.edited) == (9, 15)
