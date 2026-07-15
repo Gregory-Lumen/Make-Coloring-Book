@@ -173,11 +173,20 @@ def publish_release(
 
     destination = Path(root)
     normalized: dict[str, bytes] = {}
+    normalized_casefold: set[str] = set()
+    pointer_path = _safe_relative(pointer_name)
+    if len(pointer_path.parts) != 1:
+        raise ArtifactFormatError("release pointer must be one path component")
     for raw_name, content in files.items():
         name = str(_safe_relative(raw_name))
-        if name in {"release.json", pointer_name} or name in normalized:
+        folded = name.casefold()
+        if (
+            folded in {"release.json", str(pointer_path).casefold()}
+            or folded in normalized_casefold
+        ):
             raise ArtifactFormatError(f"reserved or duplicate release path: {name}")
         normalized[name] = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+        normalized_casefold.add(folded)
     if not normalized:
         raise ArtifactFormatError("a release must contain at least one artifact")
     payload = _release_payload(normalized, metadata or {})
@@ -205,15 +214,22 @@ def publish_release(
         (stage / "release.json").write_text(canonical_json(envelope), encoding="utf-8")
         try:
             os.rename(stage, final)
-        except FileExistsError as error:
-            raise ReleaseExistsError(f"release already exists: {release_id}") from error
+        except FileExistsError:
+            existing = load_release(
+                destination, release_id, expected_digest=digest
+            )
+            if existing != normalized:
+                raise IntegrityError(
+                    f"existing release differs from requested release: {release_id}"
+                )
+            shutil.rmtree(stage)
         stage = None
         pointer = {
             "schema_version": ARTIFACT_SCHEMA_VERSION,
             "release_id": release_id,
             "release_digest": digest,
         }
-        atomic_write_json(destination / pointer_name, pointer, replace=True)
+        atomic_write_json(destination / pointer_path, pointer, replace=True)
     finally:
         if stage is not None and stage.exists():
             shutil.rmtree(stage)

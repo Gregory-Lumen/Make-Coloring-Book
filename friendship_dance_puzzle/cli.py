@@ -30,8 +30,13 @@ from .geometry import (
     serialize_geometry,
 )
 from .geometry_validation import validate_geometry
-from .images import generate_dance_images
-from .image_backend import FixtureDanceBackend, LazyAzureImageBackend
+from .geometry_validation import wrong_fit_report
+from .images import (
+    canonical_contact_sheet_bytes,
+    generate_dance_images,
+    occurrence_contact_sheet_bytes,
+)
+from .image_backend import BackendIdentity, FixtureDanceBackend, LazyAzureImageBackend
 from .manifests import (
     AssetManifest,
     AssetRecord,
@@ -44,6 +49,7 @@ from .manifests import (
 from .poster import (
     OccurrenceAsset,
     compose_poster,
+    deserialize_poster,
     render_preview_png,
     render_poster_svg,
     serialize_poster,
@@ -51,14 +57,48 @@ from .poster import (
 from .render_pdf import build_pdf
 from .render_preview import make_overlay_review
 from .spec import DanceMove, build_spec, validate_spec
+from .content_validation import validate_content
+from .stage_release import publish_stage, verify_stage
 from .verify import verify_package
 
 DEFAULT_OUTPUT = Path("output/friendship-dance-puzzle")
 NORMALIZER = "friendship-dance-mode1-v1"
+SPEC = build_spec()
+CANONICAL_COUNT = len(SPEC.poses)
+OCCURRENCE_COUNT = len(SPEC.occurrences)
+POSTER_ASSET_COUNT = 3
+OVERLAY_ASSET_COUNT = 6
+GEOMETRY_ASSET_COUNT = 1
+PDF_ASSET_COUNT = 1
+STAGE_BY_MANIFEST = {
+    "canonical-manifest.json": ("canonicals", ("canonical-sheet.png",)),
+    "occurrence-manifest.json": ("occurrences", ("occurrence-sheet.png",)),
+    "geometry-manifest.json": ("geometry", ()),
+    "poster-manifest.json": ("poster", ()),
+    "overlay-manifest.json": ("overlay", ()),
+    "pdf-manifest.json": ("pdf", ()),
+}
+APPROVAL_MANIFEST_NAME = {
+    ApprovalStage.CANONICALS: "canonical-manifest.json",
+    ApprovalStage.OCCURRENCES: "occurrence-manifest.json",
+    ApprovalStage.POSTER: "poster-manifest.json",
+    ApprovalStage.OVERLAY: "overlay-manifest.json",
+}
 
 
 class PipelineError(ValueError):
     """A missing, stale, or otherwise invalid pipeline stage."""
+
+
+def _media_type(name: str) -> str:
+    suffix = Path(name).suffix.lower()
+    return {
+        ".csv": "text/csv",
+        ".json": "application/json",
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".svg": "image/svg+xml",
+    }.get(suffix, "application/octet-stream")
 
 
 def _write_once(path: Path, data: bytes) -> None:
@@ -86,11 +126,65 @@ def _manifest(root: Path, name: str, count: int | None = None) -> AssetManifest:
     verify_manifest_assets(result, root)
     if count is not None and len(result.assets) != count:
         raise PipelineError(f"incomplete stage {name}: expected {count} assets")
+    stage, extras = STAGE_BY_MANIFEST[name]
+    verify_stage(root, stage, name, result, extra_paths=extras)
     return result
 
 
-def _release(manifest: AssetManifest) -> UpstreamRelease:
-    return UpstreamRelease(manifest.release_id, sha256_json(manifest.as_dict()))
+def _release(root: Path, manifest_name: str, manifest: AssetManifest) -> UpstreamRelease:
+    stage, extras = STAGE_BY_MANIFEST[manifest_name]
+    return verify_stage(root, stage, manifest_name, manifest, extra_paths=extras)
+
+
+def _occurrence_records(manifest: AssetManifest) -> dict[int, AssetRecord]:
+    records: dict[int, AssetRecord] = {}
+    for item in manifest.assets:
+        prefix, _, suffix = item.asset_id.rpartition("-")
+        if prefix != "occurrence" or not suffix.isdigit():
+            raise PipelineError(f"invalid occurrence asset identifier: {item.asset_id}")
+        number = int(suffix)
+        if number in records or not 1 <= number <= OCCURRENCE_COUNT:
+            raise PipelineError(
+                f"duplicate or out-of-range occurrence asset: {item.asset_id}"
+            )
+        records[number] = item
+    if set(records) != set(range(1, OCCURRENCE_COUNT + 1)):
+        raise PipelineError("occurrence manifest does not cover every occurrence")
+    return records
+
+
+def _review_sheet(root: Path, stage: ApprovalStage, manifest: AssetManifest) -> bytes | None:
+    if stage is ApprovalStage.CANONICALS:
+        expected = canonical_contact_sheet_bytes({
+            item.asset_id: (root / item.path).read_bytes() for item in manifest.assets
+        })
+        path = root / "canonical-sheet.png"
+    elif stage is ApprovalStage.OCCURRENCES:
+        expected = occurrence_contact_sheet_bytes({
+            number: (root / item.path).read_bytes()
+            for number, item in _occurrence_records(manifest).items()
+        })
+        path = root / "occurrence-sheet.png"
+    else:
+        return None
+    if not path.is_file() or path.read_bytes() != expected:
+        raise PipelineError(f"review sheet is stale or does not represent its manifest: {path}")
+    return expected
+
+
+def _approval_artifact(
+    root: Path, manifest_name: str, manifest: AssetManifest, stage: ApprovalStage
+) -> dict[str, Any]:
+    release = _release(root, manifest_name, manifest)
+    sheet = _review_sheet(root, stage, manifest)
+    return {
+        "manifest": manifest.as_dict(),
+        "published_release": {
+            "release_id": release.release_id,
+            "release_digest": release.release_digest,
+        },
+        "review_sheet_sha256": sha256_bytes(sheet) if sheet is not None else None,
+    }
 
 
 def _check_approval(
@@ -103,7 +197,12 @@ def _check_approval(
     approval = load_approval(path)
     if approval.stage is not stage:
         raise PipelineError(f"approval has the wrong stage: {path}")
-    verify_approval(approval, manifest.as_dict(), manifest.assets, upstream,
+    verify_approval(
+        approval,
+        _approval_artifact(
+            root, APPROVAL_MANIFEST_NAME[stage], manifest, stage
+        ),
+        manifest.assets, upstream,
                     artifact_version=version)
 
 
@@ -140,27 +239,34 @@ def _cache_is_sound(
         raise PipelineError("image cache manifest is malformed") from error
 
 
-def _image_manifests(root: Path, image_set: Any, online: bool) -> tuple[AssetManifest, AssetManifest]:
+def _canonical_manifest(
+    root: Path, image_set: Any, identity: BackendIdentity
+) -> AssetManifest:
     candidates = tuple(image_set.candidates)
-    occurrences = tuple(image_set.occurrences)
-    canonical = make_asset_manifest(
+    return make_asset_manifest(
         "canonicals-v1",
         tuple(AssetRecord(item.move.value, AssetRole.POSE_REFERENCE,
                           str(item.path.relative_to(root)).replace("\\", "/"),
                           item.sha256, "image/png") for item in candidates),
-        model="azure" if online else "fixture",
-        api_version="azure" if online else "offline",
+        model=f"{identity.provider}:{identity.model or identity.deployment}",
+        api_version=identity.api_version,
         normalizer_version=NORMALIZER,
     )
-    occurrence = make_asset_manifest(
+
+
+def _occurrence_manifest(
+    root: Path, image_set: Any, identity: BackendIdentity
+) -> AssetManifest:
+    occurrences = tuple(image_set.occurrences)
+    return make_asset_manifest(
         "occurrences-v1",
         tuple(AssetRecord(f"occurrence-{item.occurrence:02d}", AssetRole.CHILD_REFERENCE,
                           str(item.path.relative_to(root)).replace("\\", "/"),
                           item.sha256, "image/png") for item in occurrences),
-        model=canonical.model, api_version=canonical.api_version,
+        model=f"{identity.provider}:{identity.model or identity.deployment}",
+        api_version=identity.edits_api_version or identity.api_version,
         normalizer_version=NORMALIZER,
     )
-    return canonical, occurrence
 
 
 def _generate_images(args: argparse.Namespace) -> int:
@@ -169,24 +275,75 @@ def _generate_images(args: argparse.Namespace) -> int:
     occurrence_number = getattr(args, "occurrence", None)
     moves = (move,) if move else ()
     occurrences = (occurrence_number,) if occurrence_number else ()
-    _cache_is_sound(root, moves, occurrences)
     if move:
         try:
             DanceMove(move)
         except ValueError as error:
             raise PipelineError(f"unknown move: {move}") from error
-    if occurrence_number is not None and not 1 <= occurrence_number <= 15:
-        raise PipelineError("occurrence must be between 1 and 15")
+    if occurrence_number is not None and not 1 <= occurrence_number <= OCCURRENCE_COUNT:
+        raise PipelineError(
+            f"occurrence must be between 1 and {OCCURRENCE_COUNT}"
+        )
+    backend = _image_backend(args)
+    identity = backend.identity
+    if args.image_stage == "canonicals":
+        _cache_is_sound(root, moves, ())
+        result = generate_dance_images(
+            root / "images",
+            backend,
+            regenerate_poses=moves,
+            include_occurrences=False,
+        )
+        manifest = _canonical_manifest(root, result, identity)
+        writer = _write_explicit if moves else _write_once
+        writer(root / "canonical-sheet.png", result.canonical_contact_sheet)
+        _write_manifest(
+            root, "canonical-manifest.json", manifest, replace=bool(moves)
+        )
+        publish_stage(
+            root,
+            "canonicals",
+            "canonical-manifest.json",
+            manifest,
+            extra_paths=("canonical-sheet.png",),
+        )
+        print(f"Canonical assets ready: {len(result.candidates)}")
+        return 0
+
+    _cache_is_sound(root, (), occurrences)
+    canonical = _manifest(
+        root, "canonical-manifest.json", CANONICAL_COUNT
+    )
+    _check_approval(
+        root,
+        "canonical-approval.json",
+        canonical,
+        "canonicals-v1",
+        ApprovalStage.CANONICALS,
+    )
     result = generate_dance_images(
-        root / "images", _image_backend(args),
-        regenerate_poses=moves, regenerate_occurrences=occurrences)
-    canonical, occurrence = _image_manifests(root, result, args.online)
-    writer = _write_explicit if moves or occurrences else _write_once
-    writer(root / "canonical-sheet.png", result.canonical_contact_sheet)
+        root / "images",
+        backend,
+        regenerate_occurrences=occurrences,
+        require_cached_candidates=True,
+    )
+    generated_canonical = _canonical_manifest(root, result, identity)
+    if generated_canonical.as_dict() != canonical.as_dict():
+        raise PipelineError("Gate 2 candidate references differ from approved Gate 1")
+    manifest = _occurrence_manifest(root, result, identity)
+    writer = _write_explicit if occurrences else _write_once
     writer(root / "occurrence-sheet.png", result.occurrence_contact_sheet)
-    _write_manifest(root, "canonical-manifest.json", canonical, replace=bool(moves or occurrences))
-    _write_manifest(root, "occurrence-manifest.json", occurrence, replace=bool(moves or occurrences))
-    print(f"Image assets ready: {len(result.candidates)} canonicals, {len(result.occurrences)} occurrences")
+    _write_manifest(
+        root, "occurrence-manifest.json", manifest, replace=bool(occurrences)
+    )
+    publish_stage(
+        root,
+        "occurrences",
+        "occurrence-manifest.json",
+        manifest,
+        extra_paths=("occurrence-sheet.png",),
+    )
+    print(f"Occurrence assets ready: {len(result.occurrences)}")
     return 0
 
 
@@ -201,33 +358,52 @@ def _write_manifest(root: Path, name: str, manifest: AssetManifest, *, replace: 
 
 def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
     root = _root(args)
-    canonical = _manifest(root, "canonical-manifest.json", 9)
-    if not (root / "canonical-sheet.png").is_file():
-        raise PipelineError("missing canonical-sheet.png")
+    if not isinstance(args.reviewer, str) or not args.reviewer.strip():
+        raise PipelineError("approval requires an explicit non-empty --reviewer")
+    canonical = _manifest(root, "canonical-manifest.json", CANONICAL_COUNT)
     if stage is ApprovalStage.CANONICALS:
         manifest, version, upstream = canonical, "canonicals-v1", ()
         name = "canonical-approval.json"
     else:
-        occurrence = _manifest(root, "occurrence-manifest.json", 15)
+        occurrence = _manifest(
+            root, "occurrence-manifest.json", OCCURRENCE_COUNT
+        )
         if stage is ApprovalStage.OCCURRENCES:
             _check_approval(root, "canonical-approval.json", canonical, "canonicals-v1",
                             ApprovalStage.CANONICALS)
-            if not (root / "occurrence-sheet.png").is_file():
-                raise PipelineError("missing occurrence-sheet.png")
-            manifest, version, upstream = occurrence, "occurrences-v1", (_release(canonical),)
+            manifest, version, upstream = occurrence, "occurrences-v1", (
+                _release(root, "canonical-manifest.json", canonical),
+            )
             name = "occurrence-approval.json"
         elif stage is ApprovalStage.POSTER:
-            manifest = _manifest(root, "poster-manifest.json", 3)
+            manifest = _manifest(
+                root, "poster-manifest.json", POSTER_ASSET_COUNT
+            )
             _check_approval(root, "occurrence-approval.json", occurrence, "occurrences-v1",
-                            ApprovalStage.OCCURRENCES, (_release(canonical),))
-            version, upstream, name = "poster-v1", (_release(occurrence),), "poster-approval.json"
+                            ApprovalStage.OCCURRENCES, (
+                                _release(root, "canonical-manifest.json", canonical),
+                            ))
+            version, upstream, name = "poster-v1", (
+                _release(root, "occurrence-manifest.json", occurrence),
+            ), "poster-approval.json"
         else:
-            manifest = _manifest(root, "overlay-manifest.json", 6)
-            geometry = _manifest(root, "geometry-manifest.json", 1)
-            poster = _manifest(root, "poster-manifest.json", 3)
+            manifest = _manifest(
+                root, "overlay-manifest.json", OVERLAY_ASSET_COUNT
+            )
+            geometry = _manifest(
+                root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
+            )
+            poster = _manifest(
+                root, "poster-manifest.json", POSTER_ASSET_COUNT
+            )
             _check_approval(root, "poster-approval.json", poster, "poster-v1",
-                            ApprovalStage.POSTER, (_release(occurrence),))
-            version, upstream, name = "overlay-v1", (_release(geometry), _release(poster)), "overlay-approval.json"
+                            ApprovalStage.POSTER, (
+                                _release(root, "occurrence-manifest.json", occurrence),
+                            ))
+            version, upstream, name = "overlay-v1", (
+                _release(root, "geometry-manifest.json", geometry),
+                _release(root, "poster-manifest.json", poster),
+            ), "overlay-approval.json"
     target = root / name
     if target.exists():
         existing = load_approval(target)
@@ -235,7 +411,12 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
             raise PipelineError(f"approval has the wrong stage: {target}")
         verify_approval(
             existing,
-            manifest.as_dict(),
+            _approval_artifact(
+                root,
+                APPROVAL_MANIFEST_NAME[stage],
+                manifest,
+                stage,
+            ),
             manifest.assets,
             upstream,
             artifact_version=version,
@@ -243,7 +424,13 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
         print(f"Approved {stage.value}")
         return 0
     approval = create_approval(
-        manifest.as_dict(), manifest.assets, upstream, artifact_version=version,
+        _approval_artifact(
+            root,
+            APPROVAL_MANIFEST_NAME[stage],
+            manifest,
+            stage,
+        ),
+        manifest.assets, upstream, artifact_version=version,
         reviewer=args.reviewer, model=manifest.model, api_version=manifest.api_version,
         normalizer_version=manifest.normalizer_version, stage=stage)
     save_approval(target, approval)
@@ -253,13 +440,20 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
 
 def _geometry(args: argparse.Namespace) -> int:
     root = _root(args)
-    occurrence = _manifest(root, "occurrence-manifest.json", 15)
-    canonical = _manifest(root, "canonical-manifest.json", 9)
+    occurrence = _manifest(
+        root, "occurrence-manifest.json", OCCURRENCE_COUNT
+    )
+    canonical = _manifest(
+        root, "canonical-manifest.json", CANONICAL_COUNT
+    )
     _check_approval(root, "occurrence-approval.json", occurrence, "occurrences-v1",
-                    ApprovalStage.OCCURRENCES, (_release(canonical),))
+                    ApprovalStage.OCCURRENCES, (
+                        _release(root, "canonical-manifest.json", canonical),
+                    ))
     geometry = generate_geometry()
-    report = validate_geometry(geometry, strict=True)
-    del report
+    validate_geometry(geometry, strict=True)
+    if wrong_fit_report(geometry).unsafe_nonmates:
+        raise PipelineError("generated geometry has unsafe compatible nonmate edges")
     _write_once(root / "geometry.json", (serialize_geometry(geometry) + "\n").encode())
     manifest = make_asset_manifest(
         "geometry-v1",
@@ -268,6 +462,7 @@ def _geometry(args: argparse.Namespace) -> int:
                      "application/json"),),
         model="geometry", api_version="offline", normalizer_version="geometry-v1")
     _write_manifest(root, "geometry-manifest.json", manifest)
+    publish_stage(root, "geometry", "geometry-manifest.json", manifest)
     print("Geometry ready")
     return 0
 
@@ -286,31 +481,28 @@ def _load_geometry(root: Path) -> Any:
 
 def _poster(args: argparse.Namespace) -> int:
     root = _root(args)
-    geometry = _manifest(root, "geometry-manifest.json", 1)
-    occurrence = _manifest(root, "occurrence-manifest.json", 15)
-    canonical = _manifest(root, "canonical-manifest.json", 9)
+    _manifest(root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT)
+    occurrence = _manifest(
+        root, "occurrence-manifest.json", OCCURRENCE_COUNT
+    )
+    canonical = _manifest(
+        root, "canonical-manifest.json", CANONICAL_COUNT
+    )
     _check_approval(root, "occurrence-approval.json", occurrence, "occurrences-v1",
-                    ApprovalStage.OCCURRENCES, (_release(canonical),))
+                    ApprovalStage.OCCURRENCES, (
+                        _release(root, "canonical-manifest.json", canonical),
+                    ))
     spec = build_spec()
-    occurrence_assets: dict[int, AssetRecord] = {}
-    for item in occurrence.assets:
-        prefix, _, suffix = item.asset_id.rpartition("-")
-        if prefix != "occurrence" or not suffix.isdigit():
-            raise PipelineError(f"invalid occurrence asset identifier: {item.asset_id}")
-        number = int(suffix)
-        if number in occurrence_assets or not 1 <= number <= 15:
-            raise PipelineError(f"duplicate or out-of-range occurrence asset: {item.asset_id}")
-        occurrence_assets[number] = item
-    if set(occurrence_assets) != set(range(1, 16)):
-        raise PipelineError("occurrence manifest does not cover every occurrence")
+    occurrence_assets = _occurrence_records(occurrence)
     assets = tuple(
         OccurrenceAsset(index, occurrence_assets[index].asset_id,
                         (root / occurrence_assets[index].path).read_bytes(), True,
                         spec.occurrences[index - 1].metadata.orientation.value,
                         spec.occurrences[index - 1].metadata.profile_ids[0])
-        for index in range(1, 16)
+        for index in range(1, OCCURRENCE_COUNT + 1)
     )
     poster = compose_poster(assets, spec=spec)
+    validate_content(poster, strict=True)
     _write_once(root / "poster.json", (serialize_poster(poster) + "\n").encode())
     _write_once(root / "poster.svg", render_poster_svg(poster).encode())
     _write_once(root / "poster.png", render_preview_png(poster))
@@ -318,50 +510,105 @@ def _poster(args: argparse.Namespace) -> int:
     manifest = make_asset_manifest(
         "poster-v1", tuple(AssetRecord(name, AssetRole.POSTER, name,
                                        sha256_bytes((root / name).read_bytes()),
-                                       "image/png" if name.endswith(".png") else "application/json")
+                                       _media_type(name))
                            for name in files),
         model="poster", api_version="offline", normalizer_version="poster-v1")
     _write_manifest(root, "poster-manifest.json", manifest)
+    publish_stage(root, "poster", "poster-manifest.json", manifest)
     print("Poster ready")
     return 0
 
 
 def _overlay(args: argparse.Namespace) -> int:
     root = _root(args)
-    poster_manifest = _manifest(root, "poster-manifest.json", 3)
-    geometry = _manifest(root, "geometry-manifest.json", 1)
-    occurrence = _manifest(root, "occurrence-manifest.json", 15)
+    poster_manifest = _manifest(
+        root, "poster-manifest.json", POSTER_ASSET_COUNT
+    )
+    geometry = _manifest(
+        root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
+    )
+    occurrence = _manifest(
+        root, "occurrence-manifest.json", OCCURRENCE_COUNT
+    )
     _check_approval(root, "poster-approval.json", poster_manifest, "poster-v1",
-                    ApprovalStage.POSTER, (_release(occurrence),))
-    review = make_overlay_review(root / "poster.png", geometry=_load_geometry(root))
+                    ApprovalStage.POSTER, (
+                        _release(root, "occurrence-manifest.json", occurrence),
+                    ))
+    composition = deserialize_poster(
+        (root / "poster.json").read_text(encoding="utf-8")
+    )
+    validate_content(composition, strict=True)
+    review = make_overlay_review(
+        root / "poster.png",
+        geometry=_load_geometry(root),
+        semantic_masks=composition.masks,
+    )
     for name, content in review.files().items():
         _write_once(root / name, content)
     manifest = make_asset_manifest(
         "overlay-v1", tuple(AssetRecord(name, AssetRole.OTHER, name,
                                         sha256_bytes((root / name).read_bytes()),
-                                        "image/png" if name.endswith(".png") else "text/plain")
+                                        _media_type(name))
                             for name in review.files()),
         model="overlay", api_version="offline", normalizer_version="overlay-v1")
     _write_manifest(root, "overlay-manifest.json", manifest)
+    publish_stage(root, "overlay", "overlay-manifest.json", manifest)
     print("Overlay review ready")
     return 0
 
 
 def _pdf(args: argparse.Namespace) -> int:
     root = _root(args)
-    overlay = _manifest(root, "overlay-manifest.json", 6)
-    poster = _manifest(root, "poster-manifest.json", 3)
-    geometry = _manifest(root, "geometry-manifest.json", 1)
+    overlay = _manifest(
+        root, "overlay-manifest.json", OVERLAY_ASSET_COUNT
+    )
+    poster = _manifest(
+        root, "poster-manifest.json", POSTER_ASSET_COUNT
+    )
+    geometry = _manifest(
+        root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
+    )
     _check_approval(root, "overlay-approval.json", overlay, "overlay-v1",
-                    ApprovalStage.OVERLAY, (_release(geometry), _release(poster)))
+                    ApprovalStage.OVERLAY, (
+                        _release(root, "geometry-manifest.json", geometry),
+                        _release(root, "poster-manifest.json", poster),
+                    ))
     review = _review(root)
-    _write_once(root / "friendship-dance.pdf", build_pdf(review))
+    composition = deserialize_poster(
+        (root / "poster.json").read_text(encoding="utf-8")
+    )
+    pdf = build_pdf(review, composition)
+    _write_once(root / "friendship-dance.pdf", pdf)
+    manifest = make_asset_manifest(
+        "pdf-v1",
+        (
+            AssetRecord(
+                "friendship-dance-pdf",
+                AssetRole.PDF,
+                "friendship-dance.pdf",
+                sha256_bytes(pdf),
+                "application/pdf",
+            ),
+        ),
+        model="reportlab",
+        api_version="offline",
+        normalizer_version="pdf-v1",
+    )
+    _write_manifest(root, "pdf-manifest.json", manifest)
+    publish_stage(root, "pdf", "pdf-manifest.json", manifest)
     print("PDF ready")
     return 0
 
 
 def _review(root: Path) -> Any:
-    review = make_overlay_review(root / "poster.png", geometry=_load_geometry(root))
+    composition = deserialize_poster(
+        (root / "poster.json").read_text(encoding="utf-8")
+    )
+    review = make_overlay_review(
+        root / "poster.png",
+        geometry=_load_geometry(root),
+        semantic_masks=composition.masks,
+    )
     for name, content in review.files().items():
         path = root / name
         if not path.is_file() or path.read_bytes() != content:
@@ -371,18 +618,36 @@ def _review(root: Path) -> Any:
 
 def _verify(args: argparse.Namespace) -> int:
     root = _root(args)
-    canonical = _manifest(root, "canonical-manifest.json", 9)
+    canonical = _manifest(
+        root, "canonical-manifest.json", CANONICAL_COUNT
+    )
     _check_approval(root, "canonical-approval.json", canonical, "canonicals-v1", ApprovalStage.CANONICALS)
-    occurrence = _manifest(root, "occurrence-manifest.json", 15)
+    occurrence = _manifest(
+        root, "occurrence-manifest.json", OCCURRENCE_COUNT
+    )
     _check_approval(root, "occurrence-approval.json", occurrence, "occurrences-v1",
-                    ApprovalStage.OCCURRENCES, (_release(canonical),))
-    poster = _manifest(root, "poster-manifest.json", 3)
+                    ApprovalStage.OCCURRENCES, (
+                        _release(root, "canonical-manifest.json", canonical),
+                    ))
+    poster = _manifest(
+        root, "poster-manifest.json", POSTER_ASSET_COUNT
+    )
     _check_approval(root, "poster-approval.json", poster, "poster-v1",
-                    ApprovalStage.POSTER, (_release(occurrence),))
-    geometry = _manifest(root, "geometry-manifest.json", 1)
-    overlay = _manifest(root, "overlay-manifest.json", 6)
+                    ApprovalStage.POSTER, (
+                        _release(root, "occurrence-manifest.json", occurrence),
+                    ))
+    geometry = _manifest(
+        root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
+    )
+    overlay = _manifest(
+        root, "overlay-manifest.json", OVERLAY_ASSET_COUNT
+    )
     _check_approval(root, "overlay-approval.json", overlay, "overlay-v1",
-                    ApprovalStage.OVERLAY, (_release(geometry), _release(poster)))
+                    ApprovalStage.OVERLAY, (
+                        _release(root, "geometry-manifest.json", geometry),
+                        _release(root, "poster-manifest.json", poster),
+                    ))
+    _manifest(root, "pdf-manifest.json", PDF_ASSET_COUNT)
     result = verify_package(root)
     if not result.ok:
         raise PipelineError("; ".join(result.errors))
@@ -409,7 +674,7 @@ def _parser() -> argparse.ArgumentParser:
 
     def common(command: argparse.ArgumentParser, generation: bool = False) -> None:
         command.add_argument("--output-dir", "--output", type=Path, default=DEFAULT_OUTPUT)
-        command.add_argument("--reviewer", default="cli-reviewer")
+        command.add_argument("--reviewer")
         if generation:
             mode = command.add_mutually_exclusive_group()
             mode.add_argument("--offline", action="store_true", help="Use fixtures (default).")
@@ -433,11 +698,11 @@ def _parser() -> argparse.ArgumentParser:
     canonical = commands.add_parser("generate-canonicals")
     common(canonical, True)
     canonical.add_argument("--move")
-    canonical.set_defaults(handler=_generate_images)
+    canonical.set_defaults(handler=_generate_images, image_stage="canonicals")
     occurrences = commands.add_parser("generate-occurrences")
     common(occurrences, True)
     occurrences.add_argument("--occurrence", type=int)
-    occurrences.set_defaults(handler=_generate_images)
+    occurrences.set_defaults(handler=_generate_images, image_stage="occurrences")
     return parser
 
 
@@ -446,14 +711,15 @@ def _existing_sheet(args: argparse.Namespace, kind: str) -> int:
     name = "canonical-sheet.png" if kind == "canonical" else "occurrence-sheet.png"
     manifest = _manifest(
         root, "canonical-manifest.json" if kind == "canonical" else "occurrence-manifest.json",
-        9 if kind == "canonical" else 15)
-    from .images import canonical_contact_sheet_bytes, occurrence_contact_sheet_bytes
+        CANONICAL_COUNT if kind == "canonical" else OCCURRENCE_COUNT)
     if kind == "canonical":
         data = canonical_contact_sheet_bytes({
             item.asset_id: (root / item.path).read_bytes() for item in manifest.assets})
     else:
         data = occurrence_contact_sheet_bytes({
-            index: (root / item.path).read_bytes() for index, item in enumerate(manifest.assets, 1)})
+            number: (root / item.path).read_bytes()
+            for number, item in _occurrence_records(manifest).items()
+        })
     _write_once(root / name, data)
     print(f"Sheet ready: {root / name}")
     return 0

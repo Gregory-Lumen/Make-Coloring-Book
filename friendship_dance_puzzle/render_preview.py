@@ -1,8 +1,6 @@
 """Deterministic Friendship Dance overlay and geometry publication."""
 from __future__ import annotations
 from dataclasses import dataclass
-import csv
-import hashlib
 import json
 import math
 import os
@@ -10,6 +8,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 from PIL import Image, ImageDraw
 from .artifact_io import canonical_json, sha256_bytes
+from .geometry import CubicSegment, Point, geometry_digest
+from .review_reports import build_review_reports
 @dataclass(frozen=True)
 class CubicPath:
     commands: tuple[tuple[Any, ...], ...]
@@ -29,11 +29,30 @@ class CubicPath:
                                                 for value in values) if values else ""))
         return " ".join(result)
     def bounds(self) -> tuple[float, float, float, float]:
-        values = [(float(item[i]), float(item[i + 1]))
-                  for item in self.commands if item[0] in {"M", "L", "C"}
-                  for i in range(1, len(item), 2)]
-        xs, ys = zip(*values)
-        return min(xs), min(ys), max(xs), max(ys)
+        current: Point | None = None
+        bounds: list[tuple[float, float, float, float]] = []
+        for command in self.commands:
+            if command[0] in {"M", "L"}:
+                current = Point(float(command[1]), float(command[2]))
+            elif command[0] == "C":
+                if current is None:
+                    raise ValueError("a cubic path must start with a move command")
+                segment = CubicSegment(
+                    current,
+                    Point(float(command[1]), float(command[2])),
+                    Point(float(command[3]), float(command[4])),
+                    Point(float(command[5]), float(command[6])),
+                )
+                bounds.append(segment.bounds())
+                current = segment.p3
+        if not bounds:
+            raise ValueError("a cubic path must contain a cubic segment")
+        return (
+            min(value[0] for value in bounds),
+            min(value[1] for value in bounds),
+            max(value[2] for value in bounds),
+            max(value[3] for value in bounds),
+        )
 @dataclass(frozen=True)
 class Piece:
     piece_id: str
@@ -43,6 +62,9 @@ class Piece:
     figure_id: str = ""
     waste: float = 0.0
     nearest_alternatives: tuple[str, ...] = ()
+
+    def sampled_points(self, *, max_step: float = 0.5) -> list[tuple[float, float]]:
+        return _path_points(self.path, max_step=max_step)
 @dataclass(frozen=True)
 class OverlayReview:
     poster: Image.Image
@@ -109,6 +131,8 @@ def _geometry_records(geometry: Any, image: Image.Image) -> tuple[Piece, ...]:
     """Adapt the package's authoritative cubic geometry to poster pixels."""
     sx = image.width / float(getattr(geometry, "page_width_mm", image.width))
     sy = image.height / float(getattr(geometry, "page_height_mm", image.height))
+    if not math.isclose(sx, sy, rel_tol=0.0, abs_tol=1e-9):
+        raise ValueError("poster and geometry require one uniform physical scale")
     records = []
     for source in geometry.pieces:
         commands: list[tuple[Any, ...]] = []
@@ -178,7 +202,9 @@ def _scaled_path(path: CubicPath, width: int, height: int, poster: Image.Image) 
     return CubicPath(tuple(result))
 
 
-def _path_points(path: CubicPath, samples_per_curve: int = 24) -> list[tuple[float, float]]:
+def _path_points(path: CubicPath, max_step: float = 0.5) -> list[tuple[float, float]]:
+    if max_step <= 0:
+        raise ValueError("path sample step must be positive")
     points: list[tuple[float, float]] = []
     current: tuple[float, float] | None = None
     for command in path.commands:
@@ -191,8 +217,25 @@ def _path_points(path: CubicPath, samples_per_curve: int = 24) -> list[tuple[flo
             start = current
             controls = tuple(float(value) for value in command[1:7])
             end = (controls[4], controls[5])
-            for index in range(1, samples_per_curve + 1):
-                t = index / samples_per_curve
+            control_points = (
+                start,
+                (controls[0], controls[1]),
+                (controls[2], controls[3]),
+                end,
+            )
+            count = max(
+                1,
+                math.ceil(
+                    3
+                    * max(
+                        math.dist(first, second)
+                        for first, second in zip(control_points, control_points[1:])
+                    )
+                    / max_step
+                ),
+            )
+            for index in range(1, count + 1):
+                t = index / count
                 inverse = 1.0 - t
                 points.append((
                     inverse**3 * start[0]
@@ -215,7 +258,9 @@ def _render_overlay(poster: Image.Image, pieces: Sequence[Piece], scale: int) ->
     draw = ImageDraw.Draw(image)
     for piece in pieces:
         path = _scaled_path(piece.path, image.width, image.height, poster)
-        points = [(round(x), round(y)) for x, y in _path_points(path)]
+        points = [(round(x), round(y)) for x, y in _path_points(
+            path, max_step=0.5 * scale
+        )]
         if points:
             draw.line(points + [points[0]], fill=(0, 0, 0), width=max(2, scale))
             x, y = points[0]
@@ -223,19 +268,6 @@ def _render_overlay(poster: Image.Image, pieces: Sequence[Piece], scale: int) ->
     from io import BytesIO
     output = BytesIO()
     image.save(output, "PNG", optimize=False, compress_level=9)
-    return output.getvalue()
-def _render_heatmap(poster: Image.Image, scale: int = 1) -> bytes:
-    gray = poster.convert("L")
-    heat = Image.new("RGB", gray.size, "white")
-    pixels = heat.load()
-    for y in range(gray.height):
-        for x in range(gray.width):
-            value = 255 - gray.getpixel((x, y))
-            pixels[x, y] = (value, value, value)
-    from io import BytesIO
-    output = BytesIO()
-    heat.resize((heat.width * scale, heat.height * scale)).save(
-        output, "PNG", optimize=False, compress_level=9)
     return output.getvalue()
 def _svg(poster: Image.Image, pieces: Sequence[Piece]) -> str:
     paths = [
@@ -249,81 +281,41 @@ def _svg(poster: Image.Image, pieces: Sequence[Piece]) -> str:
             '<title>Friendship Dance cubic cut paths</title>' + "".join(paths) + "</svg>")
 def _xml(value: str) -> str:
     return value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
-def _reports(poster: Image.Image, pieces: Sequence[Piece], data: Mapping[str, Any],
-             poster_digest: str, geometry_digest: str) -> tuple[str, str, str]:
-    fits = data.get("figure_fits", {})
-    rows = []
-    for piece in pieces:
-        alternatives = piece.nearest_alternatives
-        if not alternatives and isinstance(fits, Mapping) and piece.figure_id in fits:
-            ranked = sorted(((str(k), abs(float(v) - float(fits[piece.figure_id])))
-                             for k, v in fits.items() if k != piece.figure_id),
-                            key=lambda item: (item[1], item[0]))
-            alternatives = tuple(item[0] for item in ranked[:3])
-        if not alternatives:
-            left, top, right, bottom = piece.path.bounds()
-            center = ((left + right) / 2, (top + bottom) / 2)
-            nearby = []
-            for other in pieces:
-                if other.piece_id == piece.piece_id:
-                    continue
-                ob = other.path.bounds()
-                distance = math.hypot((ob[0] + ob[2]) / 2 - center[0],
-                                      (ob[1] + ob[3]) / 2 - center[1])
-                nearby.append((distance, other.piece_id))
-            alternatives = tuple(item[1] for item in sorted(nearby)[:3])
-        rows.append({"piece_id": piece.piece_id, "figure_id": piece.figure_id,
-                     "waste": piece.waste, "nearest_alternatives": list(alternatives)})
-    gray = poster.convert("L")
-    cells = []
-    for piece in sorted(pieces, key=lambda item: (item.row, item.column)):
-        left, top, right, bottom = piece.path.bounds()
-        box = (max(0, int(left)), max(0, int(top)), min(poster.width, int(right) + 1),
-               min(poster.height, int(bottom) + 1))
-        crop = gray.crop(box)
-        pixels = list(crop.get_flattened_data())
-        cells.append({"piece_id": piece.piece_id, "x": box[0], "y": box[1],
-                      "width": max(0, box[2] - box[0]), "height": max(0, box[3] - box[1]),
-                      "content": round(1 - sum(pixels) / max(1, len(pixels)) / 255, 6)})
-    heat_json = canonical_json({"schema_version": 1, "poster_digest": poster_digest,
-                                "width": poster.width, "height": poster.height,
-                                "cells": cells})
-    import io
-    stream = io.StringIO()
-    csv_writer = csv.DictWriter(stream, fieldnames=[
-        "piece_id", "figure_id", "waste", "nearest_alternatives"])
-    csv_writer.writeheader()
-    for row in rows:
-        row["nearest_alternatives"] = "|".join(row["nearest_alternatives"])
-        csv_writer.writerow(row)
-    report = {"schema_version": 1, "approval": "pending", "poster_digest": poster_digest,
-              "geometry_digest": geometry_digest, "piece_count": len(pieces),
-              "row_major": [(p.piece_id, p.row, p.column) for p in
-                            sorted(pieces, key=lambda item: (item.row, item.column))],
-              "bounds": {p.piece_id: p.path.bounds() for p in pieces}}
-    return heat_json, stream.getvalue(), canonical_json(report)
 def make_overlay_review(
     poster: Any = None, pieces: Any = None, *, fixture: Any = None,
-    geometry: Any = None, output_dir: str | os.PathLike[str] | None = None, scale: int = 4,
+    geometry: Any = None, semantic_masks: Sequence[Any] | None = None,
+    output_dir: str | os.PathLike[str] | None = None, scale: int = 4,
 ) -> OverlayReview:
     if pieces is None:
         pieces = geometry
     if scale < 1:
         raise ValueError("overlay scale must be positive")
+    if geometry is None or not hasattr(geometry, "edge"):
+        raise ValueError("an authoritative PuzzleGeometry is required")
+    if semantic_masks is None:
+        raise ValueError("semantic primary and secondary masks are required")
     if fixture is None and isinstance(poster, Mapping) and pieces is None:
         fixture, poster = poster, None
     if fixture is None and pieces is None and isinstance(poster, (str, os.PathLike)):
         if Path(poster).suffix.lower() == ".json":
             fixture, poster = poster, None
-    image, records, data = _fixture(fixture, poster, pieces)
+    image, records, _ = _fixture(fixture, poster, pieces)
     poster_digest = sha256_bytes(image.tobytes())
-    geometry_digest = hashlib.sha256(canonical_json([
-        {"id": p.piece_id, "row": p.row, "column": p.column, "path": p.path.commands}
-        for p in records]).encode()).hexdigest()
-    review = OverlayReview(image, records, poster_digest, geometry_digest,
+    digest = geometry_digest(geometry)
+    reports = build_review_reports(
+        image,
+        records,
+        geometry,
+        tuple(semantic_masks),
+        poster_digest=poster_digest,
+        geometry_digest=digest,
+        heatmap_scale=scale,
+    )
+    review = OverlayReview(image, records, poster_digest, digest,
                            _render_overlay(image, records, scale),
-                           _svg(image, records), _render_heatmap(image, scale),
-                           *_reports(image, records, data, poster_digest, geometry_digest))
+                           _svg(image, records), reports.heatmap_png,
+                           reports.heatmap_json, reports.wrong_fit_csv,
+                           reports.geometry_report)
     if output_dir is not None:
         destination = Path(output_dir)
         destination.mkdir(parents=True, exist_ok=True)
@@ -337,25 +329,3 @@ def make_overlay_review(
                 if temporary.exists():
                     temporary.unlink()
     return review
-render_preview = make_overlay_review
-build_overlay_review = make_overlay_review
-render_overlay = make_overlay_review
-write_overlay_artifacts = make_overlay_review
-build_geometry_report = geometry_report
-write_geometry_report = geometry_report
-approve_geometry_report = approve_geometry
-def _review(value: OverlayReview | Any, pieces: Any = None, **kwargs: Any) -> OverlayReview:
-    return value if isinstance(value, OverlayReview) else make_overlay_review(value, pieces, **kwargs)
-def make_overlay_png(review: OverlayReview | Any, pieces: Any = None, **kwargs: Any) -> bytes:
-    return _review(review, pieces, **kwargs).overlay_png
-def render_overlay_png(review: OverlayReview | Any, pieces: Any = None, **kwargs: Any) -> bytes:
-    return make_overlay_png(review, pieces, **kwargs)
-def make_cut_paths_svg(review: OverlayReview | Any, pieces: Any = None, **kwargs: Any) -> str:
-    return _review(review, pieces, **kwargs).overlay_svg
-render_cut_paths_svg = make_cut_paths_svg
-make_heatmap_png = lambda review, pieces=None, **kwargs: _review(
-    review, pieces, **kwargs).heatmap_png
-make_content_heatmap = make_heatmap_png
-make_wrong_fit_csv = lambda review, pieces=None, **kwargs: _review(
-    review, pieces, **kwargs).wrong_fit_csv
-wrong_fit_csv = make_wrong_fit_csv

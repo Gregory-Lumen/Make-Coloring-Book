@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+
+from PIL import Image
+from pypdf import PdfReader
+
+from friendship_dance_puzzle.cli import main
+from friendship_dance_puzzle.image_backend import LazyAzureImageBackend
+from friendship_dance_puzzle.render_pdf import CALIBRATION_LENGTH_POINTS
+from friendship_dance_puzzle.verify import verify_package
+
+
+def _run(root: Path, command: str, *arguments: str) -> None:
+    assert main([command, "--output-dir", str(root), *arguments]) == 0
+
+
+def test_public_cli_enforces_gates_and_replays_deterministically(
+    tmp_path: Path, capsys
+) -> None:
+    _run(tmp_path, "generate-canonicals", "--offline")
+    assert not (tmp_path / "occurrence-manifest.json").exists()
+    assert main([
+        "generate-occurrences", "--offline", "--output-dir", str(tmp_path)
+    ]) == 1
+    assert "missing approval" in capsys.readouterr().err
+    assert main([
+        "approve-canonicals", "--output-dir", str(tmp_path)
+    ]) == 1
+    assert "explicit non-empty --reviewer" in capsys.readouterr().err
+
+    sheet = tmp_path / "canonical-sheet.png"
+    approved_sheet = sheet.read_bytes()
+    sheet.write_bytes(approved_sheet + b"tampered")
+    assert main([
+        "approve-canonicals", "--reviewer", "fixture-reviewer",
+        "--output-dir", str(tmp_path),
+    ]) == 1
+    assert "current release" in capsys.readouterr().err
+    sheet.write_bytes(approved_sheet)
+
+    _run(tmp_path, "approve-canonicals", "--reviewer", "fixture-reviewer")
+    _run(tmp_path, "generate-occurrences", "--offline")
+    _run(tmp_path, "approve-occurrences", "--reviewer", "fixture-reviewer")
+    _run(tmp_path, "generate-geometry")
+    _run(tmp_path, "compose-poster")
+    _run(tmp_path, "approve-poster", "--reviewer", "fixture-reviewer")
+    _run(tmp_path, "make-overlay-review")
+    _run(tmp_path, "approve-overlay", "--reviewer", "fixture-reviewer")
+    _run(tmp_path, "build-pdf")
+    _run(tmp_path, "verify")
+
+    pdf_path = tmp_path / "friendship-dance.pdf"
+    first = pdf_path.read_bytes()
+    _run(tmp_path, "build-pdf")
+    assert pdf_path.read_bytes() == first
+    assert (tmp_path / "published" / "pdf" / "current.json").is_file()
+
+    reader = PdfReader(BytesIO(first))
+    assert len(reader.pages) == 31
+    for page in reader.pages[1:]:
+        operations = page.get_contents().operations
+        assert any(operator in {b"W", b"W*"} for _, operator in operations)
+        assert any(operator == b"c" for _, operator in operations)
+        previous_move = None
+        calibration_found = False
+        for operands, operator in operations:
+            if operator == b"m":
+                previous_move = (float(operands[0]), float(operands[1]))
+            elif operator == b"l" and previous_move is not None:
+                end = (float(operands[0]), float(operands[1]))
+                calibration_found |= (
+                    abs(previous_move[1] - end[1]) < 0.01
+                    and abs(
+                        end[0] - previous_move[0] - CALIBRATION_LENGTH_POINTS
+                    ) < 0.01
+                )
+        assert calibration_found
+        image_matrices = [
+            tuple(float(value) for value in operands)
+            for operands, operator in operations
+            if operator == b"cm"
+            and len(operands) == 6
+            and (float(operands[0]) != 1 or float(operands[3]) != 1)
+        ]
+        assert all(matrix[0] > 0 and matrix[3] > 0 for matrix in image_matrices)
+
+    heatmap = json.loads((tmp_path / "content-heatmap.json").read_text())
+    assert heatmap["valid"]
+    assert len(heatmap["cells"]) == 30
+    assert min(item["primary_ink_pixels"] for item in heatmap["cells"]) > 0
+    wrong_fit_rows = (tmp_path / "wrong-fit.csv").read_text().splitlines()
+    assert len(wrong_fit_rows) == 50
+    assert hashlib.sha256(first).hexdigest() == hashlib.sha256(
+        pdf_path.read_bytes()
+    ).hexdigest()
+
+    pdf_path.write_bytes(first[: len(first) // 2])
+    package_result = verify_package(tmp_path)
+    assert not package_result.ok
+    assert any("PDF is unreadable" in error for error in package_result.errors)
+    assert main(["verify", "--output-dir", str(tmp_path)]) == 1
+    pdf_path.write_bytes(first)
+
+
+def test_azure_adapter_identity_and_single_edit_reference(monkeypatch) -> None:
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    class Client:
+        def edit_image(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return b"edited"
+
+    monkeypatch.setenv("IMAGE_ENDPOINT", "https://example.invalid/images")
+    backend = LazyAzureImageBackend(
+        factory=Client,
+        deployment="fixture-deployment",
+        api_version="generation-v1",
+        edits_api_version="edits-v2",
+    )
+
+    assert backend.edit_image(b"one-reference", "edit prompt") == b"edited"
+    assert calls == [
+        ((b"one-reference", "edit prompt"), {"size": "1024x1536"})
+    ]
+    assert backend.identity.provider == "azure-ai-foundry"
+    assert backend.identity.api_version == "generation-v1"
+    assert backend.identity.edits_api_version == "edits-v2"
+    assert backend.identity.endpoint_fingerprint

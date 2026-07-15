@@ -160,15 +160,15 @@ generation, review, and publication step explicit:
 ```bash
 uv run friendship-dance-puzzle generate-canonicals --offline
 uv run friendship-dance-puzzle make-canonical-sheet
-uv run friendship-dance-puzzle approve-canonicals
+uv run friendship-dance-puzzle approve-canonicals --reviewer YOUR_NAME
 uv run friendship-dance-puzzle generate-occurrences --offline
 uv run friendship-dance-puzzle make-occurrence-sheet
-uv run friendship-dance-puzzle approve-occurrences
+uv run friendship-dance-puzzle approve-occurrences --reviewer YOUR_NAME
 uv run friendship-dance-puzzle generate-geometry
 uv run friendship-dance-puzzle compose-poster
-uv run friendship-dance-puzzle approve-poster
+uv run friendship-dance-puzzle approve-poster --reviewer YOUR_NAME
 uv run friendship-dance-puzzle make-overlay-review
-uv run friendship-dance-puzzle approve-overlay
+uv run friendship-dance-puzzle approve-overlay --reviewer YOUR_NAME
 uv run friendship-dance-puzzle build-pdf
 uv run friendship-dance-puzzle verify
 ```

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import hashlib
@@ -249,8 +249,9 @@ def create_approval(
         reviewer, timestamp, model, api_version, normalizer_version, "",
         stage,
     )
-    result = Approval(**{**provisional.__dict__,
-                         "approval_sha256": _digest(provisional.unsigned_dict())})
+    result = replace(
+        provisional, approval_sha256=_digest(provisional.unsigned_dict())
+    )
     _validate(result)
     return result
 

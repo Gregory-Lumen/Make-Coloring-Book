@@ -75,7 +75,10 @@ def _scores(poster: PosterComposition) -> tuple[PieceContentScore, ...]:
                   for placement in poster.geometry.figures}
     for owner in sorted(by_owner):
         masks = by_owner[owner]
-        asset = assets.get(placements[owner].occurrence)
+        placement = placements.get(owner)
+        if placement is None:
+            raise ValueError(f"semantic mask owner has no figure placement: {owner}")
+        asset = assets.get(placement.occurrence)
         figure_ink = asset.ink_ratio if asset is not None else 0.0
         result.append(PieceContentScore(
             owner, figure_ink,

@@ -3,13 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from typing import Any, Iterable, Mapping
+
+from .dimensions import SCENE_HEIGHT_MM, SCENE_WIDTH_MM
+
 SCHEMA_VERSION = 1
 GEOMETRY_SCHEMA_VERSION = SCHEMA_VERSION
 COLUMNS, ROWS = 6, 5
-A4_WIDTH_MM, A4_HEIGHT_MM = 297.0, 210.0
-GRID_ORIGIN_MM = (13.50, 5.00)
-CELL_WIDTH_MM, CELL_HEIGHT_MM = 45.0, 40.0
+GRID_ORIGIN_MM = (0.0, 0.0)
+CELL_WIDTH_MM = SCENE_WIDTH_MM / COLUMNS
+CELL_HEIGHT_MM = SCENE_HEIGHT_MM / ROWS
 SAMPLE_STEP_MM = 0.5
 TAU_MM = 1.5
 NORMAL_MISMATCH_MM = 6.0
@@ -45,7 +49,38 @@ class CubicSegment:
             s**3 * self.p0.x + 3*s*s*t*self.p1.x + 3*s*t*t*self.p2.x + t**3*self.p3.x,
             s**3 * self.p0.y + 3*s*s*t*self.p1.y + 3*s*t*t*self.p2.y + t**3*self.p3.y,
         )
-Bezier = CubicSegment
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        parameters = {0.0, 1.0}
+        for values in (
+            (self.p0.x, self.p1.x, self.p2.x, self.p3.x),
+            (self.p0.y, self.p1.y, self.p2.y, self.p3.y),
+        ):
+            a = -values[0] + 3 * values[1] - 3 * values[2] + values[3]
+            b = 2 * (values[0] - 2 * values[1] + values[2])
+            c = values[1] - values[0]
+            if abs(a) < 1e-12:
+                if abs(b) >= 1e-12:
+                    root = -c / b
+                    if 0 < root < 1:
+                        parameters.add(root)
+                continue
+            discriminant = b * b - 4 * a * c
+            if discriminant < 0:
+                continue
+            square_root = math.sqrt(discriminant)
+            roots = (
+                (-b - square_root) / (2 * a),
+                (-b + square_root) / (2 * a),
+            )
+            parameters.update(root for root in roots if 0 < root < 1)
+        points = tuple(self.point(value) for value in parameters)
+        return (
+            min(point.x for point in points),
+            min(point.y for point in points),
+            max(point.x for point in points),
+            max(point.y for point in points),
+        )
 @dataclass(frozen=True)
 class ConnectorParameters:
     polarity: int
@@ -147,36 +182,49 @@ class PuzzleGeometry:
             "pieces": [piece.as_dict() for piece in self.pieces],
             "edges": [edge.as_dict() for edge in self.edges],
         }
-Geometry = PuzzleGeometry
-Piece = PieceRecord
-Edge = EdgeRecord
-Segment = CubicSegment
-Connector = ConnectorParameters
 _SHAPES = ("amber", "cobalt", "coral", "jade", "lilac", "saffron", "teal", "violet")
 def _connector(seed: str | int, edge_id: str, orientation: str,
                start: Point, end: Point) -> tuple[tuple[CubicSegment, ...], ConnectorParameters]:
-    candidate = int(_u(seed, edge_id, 0, "candidate") * 8)
+    candidate = 0
     shape_index = int(_u(seed, edge_id, candidate, "shape")) % len(_SHAPES)
     shape = _SHAPES[shape_index]
     polarity = 1 if _u(seed, edge_id, candidate, "polarity") >= 0.5 else -1
-    neck = 18.0 + 4.0 * _u(seed, edge_id, candidate, "neck_width")
-    depth = 22.0 + 4.0 * _u(seed, edge_id, candidate, "depth")
-    bulb = 35.0 + 4.0 * _u(seed, edge_id, candidate, "bulb_width")
-    radius = 6.0 + 2.0 * _u(seed, edge_id, candidate, "bulb_radius")
-    asym = -1.0 + 2.0 * _u(seed, edge_id, candidate, "asymmetry")
-    params = ConnectorParameters(polarity, shape, neck, depth, bulb, radius, asym)
-    curve_neck = min(neck, 10.0)
-    curve_depth = min(depth, 8.0)
-    curve_bulb = min(bulb, 20.0)
+    neck = _q(18.0 + 4.0 * _u(seed, edge_id, candidate, "neck_width"))
+    depth = _q(10.0 + 4.0 * _u(seed, edge_id, candidate, "depth"))
+    bulb = _q(35.0 + 7.0 * _u(seed, edge_id, candidate, "bulb_width"))
+    radius = _q(6.0 + 4.0 * _u(seed, edge_id, candidate, "bulb_radius"))
+    asym = _q(-3.0 + 6.0 * _u(seed, edge_id, candidate, "asymmetry"))
+    params = ConnectorParameters(
+        polarity, f"{shape}-{candidate}", neck, depth, bulb, radius, asym
+    )
     length = end.x - start.x if orientation == "H" else end.y - start.y
     center = length / 2.0 + asym
-    left = center - curve_bulb / 2.0
-    right = center + curve_bulb / 2.0
-    neck_span = min(curve_neck / 4.0, left, length - right)
-    xs = (0.0, left - neck_span, left, center, right, right + neck_span, length)
-    ys = (0.0, polarity * curve_depth * .10, polarity * curve_depth * .52,
-          polarity * curve_depth, polarity * curve_depth * .88,
-          polarity * curve_depth * .24, 0.0)
+    left_bulb = center - bulb / 2.0
+    right_bulb = center + bulb / 2.0
+    approach = radius / 3.0
+    shape_bias = (shape_index - (len(_SHAPES) - 1) / 2) / 35.0
+    xs = (
+        0.0,
+        left_bulb - approach,
+        left_bulb,
+        center - neck / 2.0,
+        center,
+        center + neck / 2.0,
+        right_bulb,
+        right_bulb + approach,
+        length,
+    )
+    ys = (
+        0.0,
+        polarity * depth * 0.06,
+        polarity * depth * 0.32,
+        polarity * depth * (0.70 + shape_bias),
+        polarity * depth,
+        polarity * depth * (0.72 - shape_bias),
+        polarity * depth * 0.36,
+        polarity * depth * 0.08,
+        0.0,
+    )
     points: list[Point] = []
     for distance, offset in zip(xs, ys):
         if orientation == "H":
@@ -224,14 +272,11 @@ def _straight(start: Point, end: Point) -> tuple[CubicSegment, ...]:
                          Point(_q(start.x + 2*dx), _q(start.y + 2*dy)), end),)
 def _reverse_segments(segments: Iterable[CubicSegment]) -> tuple[CubicSegment, ...]:
     return tuple(segment.reversed() for segment in reversed(tuple(segments)))
-reverse_segments = _reverse_segments
 def reverse_edge(edge: EdgeRecord, *, edge_id: str | None = None) -> EdgeRecord:
     """Return the exact algebraic reverse; no coordinates are regenerated."""
     return EdgeRecord(edge_id or edge.edge_id, edge.orientation, edge.end, edge.start,
                       _reverse_segments(edge.segments), edge.piece_b, edge.piece_a,
                       edge.interior, edge.parameters)
-reversed_edge = reverse_edge
-edge_reversal = reverse_edge
 def _point(data: Mapping[str, Any]) -> Point:
     return Point(float(data["x"]), float(data["y"]))
 def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
@@ -268,33 +313,38 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
             segments, params = (_connector(seed_text, edge_id, "V", start, end)
                                 if interior else (_straight(start, end), None))
             edges.append(EdgeRecord(edge_id, "V", start, end, segments, a, b, interior, params))
-    return PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, A4_WIDTH_MM,
-                          A4_HEIGHT_MM, 1.0, Point(*GRID_ORIGIN_MM), CELL_WIDTH_MM,
+    return PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, SCENE_WIDTH_MM,
+                          SCENE_HEIGHT_MM, 1.0, Point(*GRID_ORIGIN_MM), CELL_WIDTH_MM,
                           CELL_HEIGHT_MM, pieces, tuple(edges))
-generate = generate_geometry
 def coordinate_fixture(seed: str | int = "friendship-dance") -> dict[str, Point]:
     """Return stable top-left coordinates, useful for renderer fixtures."""
     return {piece.piece_id: piece.top_left for piece in generate_geometry(seed).pieces}
-fixture_coordinates = coordinate_fixture
 def top_left_coordinates(value: PuzzleGeometry | str | int = "friendship-dance") -> dict[str, Point]:
     geometry = value if isinstance(value, PuzzleGeometry) else generate_geometry(value)
     return {piece.piece_id: piece.top_left for piece in geometry.pieces}
-canonical_top_left_coordinates = top_left_coordinates
 def piece_boundary_edges(geometry: PuzzleGeometry, piece_id: str) -> tuple[EdgeRecord, ...]:
     piece = next(item for item in geometry.pieces if item.piece_id == piece_id)
     return tuple(geometry.edge(edge_id) if index < 2 else reverse_edge(geometry.edge(edge_id))
                  for index, edge_id in enumerate(piece.edge_ids))
-piece_edges = piece_boundary_edges
-boundary_for_piece = piece_boundary_edges
+def piece_bounds(geometry: PuzzleGeometry, piece_id: str) -> tuple[float, float, float, float]:
+    bounds = tuple(
+        segment.bounds()
+        for edge in piece_boundary_edges(geometry, piece_id)
+        for segment in edge.segments
+    )
+    return (
+        min(value[0] for value in bounds),
+        min(value[1] for value in bounds),
+        max(value[2] for value in bounds),
+        max(value[3] for value in bounds),
+    )
+
+
 def serialize_geometry(geometry: PuzzleGeometry) -> str:
     return json.dumps(geometry.as_dict(), ensure_ascii=True, sort_keys=True,
                       separators=(",", ":"), allow_nan=False)
-serialize = serialize_geometry
-geometry_to_dict = lambda geometry: geometry.as_dict()
 def geometry_digest(geometry: PuzzleGeometry) -> str:
     return hashlib.sha256(serialize_geometry(geometry).encode()).hexdigest()
-digest_geometry = geometry_digest
-stable_digest = geometry_digest
 def _segment(data: Mapping[str, Any]) -> CubicSegment:
     return CubicSegment(*(_point(data[name]) for name in ("p0", "p1", "p2", "p3")))
 def geometry_from_dict(data: Mapping[str, Any]) -> PuzzleGeometry:
@@ -311,5 +361,5 @@ def geometry_from_dict(data: Mapping[str, Any]) -> PuzzleGeometry:
                           data["rows"], data["page_width_mm"], data["page_height_mm"],
                           data["scale_mm_per_unit"], _point(data["origin_mm"]),
                           data["cell_width_mm"], data["cell_height_mm"], pieces, edges)
-deserialize_geometry = lambda text: geometry_from_dict(json.loads(text))
-from_json = deserialize_geometry
+def deserialize_geometry(text: str) -> PuzzleGeometry:
+    return geometry_from_dict(json.loads(text))

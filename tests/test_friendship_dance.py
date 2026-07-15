@@ -16,6 +16,7 @@ from friendship_dance_puzzle.approvals import (
     verify_approval,
 )
 from friendship_dance_puzzle.artifact_io import (
+    ArtifactFormatError,
     IntegrityError,
     StaleArtifactError,
     load_current_release,
@@ -23,9 +24,19 @@ from friendship_dance_puzzle.artifact_io import (
 )
 from friendship_dance_puzzle.content_validation import validate_content
 from friendship_dance_puzzle.geometry import generate_geometry, reverse_edge
+from friendship_dance_puzzle.geometry import piece_bounds
+from friendship_dance_puzzle.geometry import (
+    MIN_CONTIGUOUS_OVERLAP_MM,
+    NORMAL_MISMATCH_MM,
+)
 from friendship_dance_puzzle.geometry_validation import (
+    sample_edge,
     validate_geometry,
     wrong_fit_report,
+)
+from friendship_dance_puzzle.dimensions import (
+    PIECE_AREA_HEIGHT_MM,
+    PIECE_AREA_WIDTH_MM,
 )
 from friendship_dance_puzzle.image_backend import FixtureDanceBackend
 from friendship_dance_puzzle.images import (
@@ -118,6 +129,12 @@ def test_immutable_release_and_approval_binding(tmp_path: Path) -> None:
     release = publish_release(tmp_path, {"spec.json": '{"ok":true}'}, metadata={"stage": "spec"})
     assert release.release_id == release.release_digest
     assert load_current_release(tmp_path)["spec.json"] == b'{"ok":true}'
+    repeated = publish_release(
+        tmp_path, {"spec.json": '{"ok":true}'}, metadata={"stage": "spec"}
+    )
+    assert repeated.release_digest == release.release_digest
+    with pytest.raises(ArtifactFormatError):
+        publish_release(tmp_path / "casefold", {"A.txt": b"a", "a.TXT": b"b"})
     with pytest.raises(IntegrityError):
         (release.path / "spec.json").write_text("tampered", encoding="utf-8")
         load_current_release(tmp_path)
@@ -149,6 +166,26 @@ def test_immutable_release_and_approval_binding(tmp_path: Path) -> None:
         load_current_release(tmp_path)
 
 
+def test_release_recovers_when_pointer_publication_is_interrupted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import friendship_dance_puzzle.artifact_io as artifact_io
+
+    original = artifact_io.atomic_write_json
+
+    def fail_pointer(*args, **kwargs):
+        raise OSError("simulated pointer interruption")
+
+    monkeypatch.setattr(artifact_io, "atomic_write_json", fail_pointer)
+    with pytest.raises(OSError, match="pointer interruption"):
+        publish_release(tmp_path, {"asset.txt": b"complete"})
+    monkeypatch.setattr(artifact_io, "atomic_write_json", original)
+
+    release = publish_release(tmp_path, {"asset.txt": b"complete"})
+    assert load_current_release(tmp_path)["asset.txt"] == b"complete"
+    assert release.path.is_dir()
+
+
 def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
     geometry = generate_geometry("known-fixture-seed")
     report = validate_geometry(geometry, strict=True)
@@ -162,12 +199,44 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
         assert tuple(segment.reversed() for segment in reversed(reversed_edge.segments)) == edge.segments
         assert edge.parameters is not None
         assert 18 <= edge.parameters.neck_width_mm <= 22
-        assert 22 <= edge.parameters.depth_mm <= 35
+        assert 10 <= edge.parameters.depth_mm <= 14
         assert edge.parameters.bulb_width_mm >= 35
         assert edge.parameters.bulb_radius_mm >= 6
+        baseline = edge.start.y if edge.orientation == "H" else edge.start.x
+        bounds = [
+            segment.bounds()
+            for segment in edge.segments
+        ]
+        actual_depth = max(
+            abs(value - baseline)
+            for bound in bounds
+            for value in (
+                (bound[1], bound[3]) if edge.orientation == "H"
+                else (bound[0], bound[2])
+            )
+        )
+        assert actual_depth == pytest.approx(edge.parameters.depth_mm, abs=0.01)
+        samples = sample_edge(edge)
+        assert max(
+            ((first.x - second.x) ** 2 + (first.y - second.y) ** 2) ** 0.5
+            for first, second in zip(samples, samples[1:])
+        ) <= 0.5 + 1e-9
+    for piece in geometry.pieces:
+        bounds = piece_bounds(geometry, piece.piece_id)
+        assert bounds[2] - bounds[0] <= PIECE_AREA_WIDTH_MM
+        assert bounds[3] - bounds[1] <= PIECE_AREA_HEIGHT_MM
     wrong_fits = wrong_fit_report(geometry)
     assert sum(result.accepted for row in wrong_fits.matrix.values()
                for result in row.values()) == 49
+    assert wrong_fits.unsafe_nonmates == ()
+
+
+@pytest.mark.parametrize("seed", [f"stress-{index}" for index in range(8)])
+def test_geometry_seed_stress_is_valid_and_rejects_all_nonmates(seed: str) -> None:
+    geometry = generate_geometry(seed)
+
+    assert validate_geometry(geometry).valid
+    assert wrong_fit_report(geometry).unsafe_nonmates == ()
 
 
 def test_poster_content_and_fixture_pdf() -> None:
@@ -182,7 +251,21 @@ def test_poster_content_and_fixture_pdf() -> None:
         "Stomp", "Clap", "Strong", "Frog", "Jump", "Hooray"
     ]
     preview = render_preview_png(poster)
-    review = make_overlay_review(preview, geometry=generate_geometry("known-fixture-seed"))
-    pdf = build_pdf(review)
+    review = make_overlay_review(
+        preview,
+        geometry=generate_geometry("known-fixture-seed"),
+        semantic_masks=poster.masks,
+    )
+    assert len(review.wrong_fit_csv.splitlines()) == 50
+    geometry_report = json.loads(review.geometry_report)
+    assert (
+        geometry_report["wrong_fit"]["minimum_contiguous_overlap_mm"]
+        == MIN_CONTIGUOUS_OVERLAP_MM
+    )
+    assert (
+        geometry_report["wrong_fit"]["normal_mismatch_mm"]
+        == NORMAL_MISMATCH_MM
+    )
+    pdf = build_pdf(review, poster)
     result = verify_pdf(pdf)
     assert result.ok, result.errors

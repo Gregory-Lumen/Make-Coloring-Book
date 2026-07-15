@@ -12,20 +12,27 @@ from dataclasses import dataclass
 from io import BytesIO
 import hashlib
 import html
+from importlib.resources import files
 import json
 from math import isfinite
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from .artifact_io import canonical_json, sha256_bytes, sha256_text
+from .dimensions import (
+    FIGURE_HEIGHT_PX,
+    FIGURE_WIDTH_PX,
+    SCENE_HEIGHT_MM,
+    SCENE_WIDTH_MM,
+)
 from .spec import FriendshipDanceSpec, build_spec, move_label, validate_spec
 
 POSTER_TITLE = "Friendship Dance!"
 PRINTED_LABEL = "Hooray"
-POSTER_WIDTH_MM = 1296.0
-POSTER_HEIGHT_MM = 729.0
+POSTER_WIDTH_MM = SCENE_WIDTH_MM
+POSTER_HEIGHT_MM = SCENE_HEIGHT_MM
 POSTER_SCHEMA_VERSION = 1
 SECONDARY_MOTIF_CAP = 12
 MIN_TEXT_SIZE_MM = 6.0
@@ -96,6 +103,12 @@ class PhysicalRect:
     height = property(lambda self: self.height_mm)
 
 
+INSTRUCTION_TEXTS = (
+    ("left-instruction", "FOLLOW THE MOVES", PhysicalRect(72.0, 116.0, 288.0, 16.0)),
+    ("right-instruction", "DANCE TOGETHER", PhysicalRect(936.0, 116.0, 288.0, 16.0)),
+)
+
+
 @dataclass(frozen=True)
 class OccurrenceAsset:
     """An approved, normalized mode-1 PNG bound to one dance occurrence."""
@@ -115,7 +128,7 @@ class OccurrenceAsset:
         with Image.open(BytesIO(self.data)) as image:
             if image.format != "PNG" or image.mode != "1":
                 raise ValueError("figure assets must be mode-1 PNGs")
-            if image.size != (1024, 1536):
+            if image.size != (FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX):
                 raise ValueError("figure assets must be exactly 1024x1536")
 
     @property
@@ -379,13 +392,19 @@ def preliminary_geometry(size: PosterSize | None = None,
 def _make_geometry(size: PosterSize, spec: FriendshipDanceSpec) -> PosterGeometry:
     preliminary = preliminary_geometry(size, spec)
     seam = size.width_mm / 2
-    column_centres = (184.0, 405.0, seam + 14.0, 891.0, 1112.0)
-    row_centres = (222.0, 382.0, 542.0)
+    column_centres = (184.0, 405.0, seam - 5.0, 891.0, 1112.0)
+    row_centres = (195.0, 380.0, 585.0)
     figures: list[FigurePlacement] = []
     poses = {p.move: p for p in spec.poses}
     for index, occurrence in enumerate(spec.occurrences):
         row, column = divmod(index, 5)
-        rect = PhysicalRect(column_centres[column] - 78.0, row_centres[row] - 54.0, 156.0, 108.0)
+        figure_width, figure_height = (210.0, 150.0) if column == 2 else (156.0, 108.0)
+        rect = PhysicalRect(
+            column_centres[column] - figure_width / 2,
+            row_centres[row] - figure_height / 2,
+            figure_width,
+            figure_height,
+        )
         profile_id = occurrence.metadata.profile_ids[0]
         figures.append(FigurePlacement(
             occurrence.occurrence, occurrence.move.value, move_label(occurrence.move),
@@ -395,32 +414,51 @@ def _make_geometry(size: PosterSize, spec: FriendshipDanceSpec) -> PosterGeometr
     return PosterGeometry(
         size, preliminary, tuple(figures),
         PhysicalRect(72.0, 22.0, size.width_mm - 144.0, 78.0),
-        (PhysicalRect(92.0, 111.0, 22.0, 10.0),
-         PhysicalRect(size.width_mm - 114.0, 111.0, 22.0, 10.0)),
-        seam, 14.0)
+        (
+            PhysicalRect(44.0, 47.0, 16.0, 16.0),
+            PhysicalRect(size.width_mm - 60.0, 47.0, 16.0, 16.0),
+            PhysicalRect(72.0, 111.0, 108.0, 4.0),
+            PhysicalRect(size.width_mm - 180.0, 111.0, 108.0, 4.0),
+        ),
+        seam, -5.0)
 
 
 def _masks(geometry: PosterGeometry) -> tuple[SemanticMask, ...]:
     masks: list[SemanticMask] = [
         SemanticMask("poster-title", "title", geometry.title_rect, True),
     ]
+    masks.extend(
+        SemanticMask(owner, "instruction", rect, True, 0.5, rect.width_mm * rect.height_mm)
+        for owner, _, rect in INSTRUCTION_TEXTS
+    )
     for placement in geometry.figures:
         owner = f"piece-{placement.sequence:02d}"
         core = max(0.0, (placement.rect.width_mm - 2 * MIN_PATH_CLEARANCE_MM)
                    * (placement.rect.height_mm - 2 * MIN_PATH_CLEARANCE_MM))
+        number_rect, label_rect = caption_rects(placement, geometry.center_seam_mm)
         masks.extend((
             SemanticMask(owner, "figure", placement.rect, True, 0.55, core),
-            SemanticMask(owner, "number", PhysicalRect(
-                placement.rect.x_mm, placement.rect.bottom_mm + 10.0, 38.0, 12.0),
-                True, 0.8, 190.0),
-            SemanticMask(owner, "label", PhysicalRect(
-                placement.rect.x_mm + 40.0, placement.rect.bottom_mm + 10.0, 82.0, 12.0),
-                True, 0.7, 390.0),
+            SemanticMask(owner, "number", number_rect, True, 0.8, 190.0),
+            SemanticMask(owner, "label", label_rect, True, 0.7, 390.0),
         ))
     for index, rect in enumerate(geometry.motif_rects):
         masks.append(SemanticMask(f"motif-{index + 1}", "secondary-motif",
                                    rect, False, 0.1, 1.0))
     return tuple(masks)
+
+
+def caption_rects(
+    placement: FigurePlacement, center_seam_mm: float
+) -> tuple[PhysicalRect, PhysicalRect]:
+    if placement.column == 2:
+        return (
+            PhysicalRect(center_seam_mm - 55.0, placement.rect.bottom_mm + 10.0, 38.0, 12.0),
+            PhysicalRect(center_seam_mm + 8.0, placement.rect.bottom_mm + 10.0, 82.0, 12.0),
+        )
+    return (
+        PhysicalRect(placement.rect.x_mm, placement.rect.bottom_mm + 10.0, 38.0, 12.0),
+        PhysicalRect(placement.rect.x_mm + 40.0, placement.rect.bottom_mm + 10.0, 82.0, 12.0),
+    )
 
 
 def _svg(composition_manifest: PosterManifest, assets: tuple[OccurrenceAsset, ...]) -> str:
@@ -436,9 +474,15 @@ def _svg(composition_manifest: PosterManifest, assets: tuple[OccurrenceAsset, ..
                   '<path d="M72 113 H180 M1116 113 H1224" fill="none"/>'))
     parts.append("</g>")
     parts.append('<text x="648" y="77" text-anchor="middle" fill="black" '
-                 'font-family="sans-serif" font-size="36" font-weight="700">Friendship Dance!</text>')
+                 'font-family="Fredoka" font-size="36" font-weight="700">Friendship Dance!</text>')
     parts.append('<text x="648" y="116" text-anchor="middle" fill="black" '
-                 'font-family="sans-serif" font-size="14">Hooray</text>')
+                 'font-family="Atkinson Hyperlegible" font-size="14">Hooray</text>')
+    for _, text, rect in INSTRUCTION_TEXTS:
+        parts.append(
+            f'<text x="{rect.x_mm + rect.width_mm / 2:g}" y="{rect.bottom_mm:g}" '
+            'text-anchor="middle" fill="black" font-family="Atkinson Hyperlegible" '
+            f'font-size="12">{text}</text>'
+        )
     for placement in geometry.figures:
         asset = asset_by_occurrence[placement.occurrence]
         rect = placement.rect
@@ -446,10 +490,15 @@ def _svg(composition_manifest: PosterManifest, assets: tuple[OccurrenceAsset, ..
         parts.append(f'<image x="{rect.x_mm:g}" y="{rect.y_mm:g}" width="{rect.width_mm:g}" '
                      f'height="{rect.height_mm:g}" preserveAspectRatio="xMidYMid meet" '
                      f'href="data:image/png;base64,{encoded}"/>')
-        parts.append(f'<text x="{rect.x_mm + 19:g}" y="{rect.bottom_mm + 22:g}" '
-                     f'fill="black" font-family="sans-serif" font-size="11">{placement.sequence:02d}</text>')
-        parts.append(f'<text x="{rect.x_mm + 60:g}" y="{rect.bottom_mm + 22:g}" '
-                     f'fill="black" font-family="sans-serif" font-size="11">{html.escape(placement.name)}</text>')
+        number_rect, label_rect = caption_rects(
+            placement, geometry.center_seam_mm
+        )
+        parts.append(f'<text x="{number_rect.x_mm + 19:g}" y="{number_rect.bottom_mm:g}" '
+                     f'fill="black" font-family="Atkinson Hyperlegible" '
+                     f'font-size="11">{placement.sequence:02d}</text>')
+        parts.append(f'<text x="{label_rect.x_mm:g}" y="{label_rect.bottom_mm:g}" '
+                     f'fill="black" font-family="Atkinson Hyperlegible" '
+                     f'font-size="11">{html.escape(placement.name)}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -525,14 +574,58 @@ def render_preview(poster: PosterComposition, destination: str | Path | None = N
 
 def render_preview_png(poster: PosterComposition, destination: str | Path | None = None,
                        *, width_px: int = 1296, height_px: int = 729) -> bytes:
-    """Rasterize the approved figures for a small, deterministic smoke preview."""
+    """Rasterize the approved poster at a deterministic physical pixel scale."""
     if width_px < 1 or height_px < 1:
         raise ValueError("preview dimensions must be positive")
     image = Image.new("1", (width_px, height_px), 1)
     scale_x = width_px / poster.geometry.size.width_mm
     scale_y = height_px / poster.geometry.size.height_mm
+    font_scale = min(scale_x, scale_y)
+    font_dir = files("friendship_dance_puzzle").joinpath("data", "fonts")
+    title_font = ImageFont.truetype(
+        str(font_dir.joinpath("Fredoka-Variable.ttf")), max(1, round(36 * font_scale))
+    )
+    text_font = ImageFont.truetype(
+        str(font_dir.joinpath("AtkinsonHyperlegible-Regular.ttf")),
+        max(1, round(11 * font_scale)),
+    )
+    hooray_font = ImageFont.truetype(
+        str(font_dir.joinpath("AtkinsonHyperlegible-Regular.ttf")),
+        max(1, round(14 * font_scale)),
+    )
     draw = ImageDraw.Draw(image)
-    draw.text((width_px // 2, int(48 * scale_y)), POSTER_TITLE, fill=0, anchor="mm")
+    draw.ellipse(
+        tuple(round(value) for value in (44 * scale_x, 47 * scale_y, 60 * scale_x, 63 * scale_y)),
+        outline=0,
+    )
+    draw.ellipse(
+        tuple(round(value) for value in (
+            (poster.geometry.size.width_mm - 60) * scale_x,
+            47 * scale_y,
+            (poster.geometry.size.width_mm - 44) * scale_x,
+            63 * scale_y,
+        )),
+        outline=0,
+    )
+    draw.line((round(72 * scale_x), round(113 * scale_y),
+               round(180 * scale_x), round(113 * scale_y)), fill=0, width=2)
+    draw.line((round(1116 * scale_x), round(113 * scale_y),
+               round(1224 * scale_x), round(113 * scale_y)), fill=0, width=2)
+    draw.text((width_px // 2, round(64 * scale_y)), POSTER_TITLE, fill=0,
+              font=title_font, anchor="mm")
+    draw.text((width_px // 2, round(108 * scale_y)), PRINTED_LABEL, fill=0,
+              font=hooray_font, anchor="mm")
+    for _, text, rect in INSTRUCTION_TEXTS:
+        draw.text(
+            (
+                round((rect.x_mm + rect.width_mm / 2) * scale_x),
+                round(rect.bottom_mm * scale_y),
+            ),
+            text,
+            fill=0,
+            font=text_font,
+            anchor="ms",
+        )
     assets = {asset.occurrence: asset for asset in poster.assets}
     for placement in poster.geometry.figures:
         asset = assets[placement.occurrence]
@@ -550,8 +643,24 @@ def render_preview_png(poster: PosterComposition, destination: str | Path | None
         x = round((placement.x_mm + (placement.width_mm - figure_size[0] / scale_x) / 2) * scale_x)
         y = round((placement.y_mm + (placement.height_mm - figure_size[1] / scale_y) / 2) * scale_y)
         image.paste(figure, (x, y))
-        draw.text((x + round(8 * scale_x), round((placement.rect.bottom_mm + 22) * scale_y)),
-                  placement.caption, fill=0)
+        number_rect, label_rect = caption_rects(
+            placement, poster.geometry.center_seam_mm
+        )
+        draw.text(
+            (round((number_rect.x_mm + 19) * scale_x),
+             round(number_rect.bottom_mm * scale_y)),
+            f"{placement.sequence:02d}",
+            fill=0,
+            font=text_font,
+            anchor="ms",
+        )
+        draw.text(
+            (round(label_rect.x_mm * scale_x), round(label_rect.bottom_mm * scale_y)),
+            placement.name,
+            fill=0,
+            font=text_font,
+            anchor="ls",
+        )
     stream = BytesIO()
     image.save(stream, format="PNG", optimize=False, compress_level=9)
     output = stream.getvalue()

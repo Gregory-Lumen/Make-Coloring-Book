@@ -234,18 +234,28 @@ CHILD_PROFILES: Final[tuple[ChildProfile, ...]] = (
 def _make_occurrences() -> tuple[MoveOccurrence, ...]:
     profiles = tuple(profile.profile_id for profile in CHILD_PROFILES)
     assignments = list(profiles)
-    assignments[2], assignments[14] = assignments[14], assignments[2]
-    assignments[1], assignments[12] = assignments[12], assignments[1]
+    wheelchair_index = MOVE_ORDER.index(DanceMove.STRONG)
+    hearing_aid_index = MOVE_ORDER.index(DanceMove.CLAP)
+    wheelchair_profile_index = profiles.index("child-15")
+    hearing_aid_profile_index = profiles.index("child-13")
+    assignments[wheelchair_index], assignments[wheelchair_profile_index] = (
+        assignments[wheelchair_profile_index],
+        assignments[wheelchair_index],
+    )
+    assignments[hearing_aid_index], assignments[hearing_aid_profile_index] = (
+        assignments[hearing_aid_profile_index],
+        assignments[hearing_aid_index],
+    )
     result: list[MoveOccurrence] = []
     for number, move in enumerate(MOVE_ORDER, 1):
         selected = (assignments[number - 1],)
         note = "Accessible seated or standing variation."
         lower_body = "Show the complete lower body without cropping."
-        if move is DanceMove.STRONG and number == 3:
+        if number - 1 == wheelchair_index:
             selected = ("child-15",)
             note = "Child-15 uses the wheelchair-accessible seated Strong variation."
             lower_body = "Fully visible wheelchair with the seated lower body explicitly adapted."
-        if move is DanceMove.CLAP and number == 2:
+        if number - 1 == hearing_aid_index:
             selected = ("child-13",)
             note = "Child-13 wears a hearing aid; keep the Clap hands away from it."
         if move is DanceMove.SPIN and number == 7:

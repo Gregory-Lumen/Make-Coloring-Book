@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 from PIL import Image, ImageDraw, ImageFont
 from PIL.PngImagePlugin import PngInfo
+from .artifact_io import atomic_write_bytes
+from .dimensions import FIGURE_HEIGHT_PX, FIGURE_WIDTH_PX
 from .image_backend import (
     CANONICAL_SIZE, BackendIdentity, DanceImageBackend, FixtureDanceBackend,
     LazyAzureImageBackend,
 )
 from .spec import DanceMove, FriendshipDanceSpec, MoveOccurrence, PoseContract, build_spec, validate_spec
-CANONICAL_DIMENSIONS = (1024, 1536)
+CANONICAL_DIMENSIONS = (FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX)
 NORMALIZATION_THRESHOLD = 200
 NORMALIZATION_VERSION = "friendship-dance-mode1-v1"
 CACHE_SCHEMA_VERSION = 1
@@ -150,10 +152,7 @@ def _identity(backend: DanceImageBackend) -> BackendIdentity:
     deployment = getattr(backend, "deployment", "unknown")
     return BackendIdentity("custom", str(deployment))
 def _atomic_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name("." + path.name + ".tmp")
-    temporary.write_bytes(data)
-    os.replace(temporary, path)
+    atomic_write_bytes(path, data, replace=True)
 def _atomic_json(path: Path, data: object) -> None:
     _atomic_bytes(path, (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode())
 def _cached(path: Path, expected: str | None) -> bytes | None:
@@ -227,6 +226,8 @@ def generate_dance_images(
     spec: FriendshipDanceSpec | None = None,
     regenerate_poses: Iterable[DanceMove | str] = (),
     regenerate_occurrences: Iterable[int] = (),
+    include_occurrences: bool = True,
+    require_cached_candidates: bool = False,
 ) -> DanceImageSet:
     """Resume a cache, regenerating only missing, corrupt, or targeted records."""
     dance_spec = spec or build_spec()
@@ -272,6 +273,11 @@ def generate_dance_images(
         usable = isinstance(entry, dict) and entry.get("cache_key") == key
         raw = None if pose.move in forced_poses or not usable or cached is None else _cached(path, expected)
         if raw is None:
+            if require_cached_candidates:
+                raise CacheCorruptionError(
+                    f"approved canonical cache is unusable for {pose.move.value}",
+                    code="stale-canonical-cache",
+                )
             raw = normalize_png(service.generate_image(prompt, size=CANONICAL_SIZE))
             digest = hashlib.sha256(raw).hexdigest()
             path = root / "candidates" / (digest + ".png")
@@ -284,7 +290,7 @@ def generate_dance_images(
         _atomic_json(index_path, old_index)
     occurrences: list[OccurrenceRecord] = []
     occurrence_data: dict[int, bytes] = {}
-    for item in dance_spec.occurrences:
+    for item in dance_spec.occurrences if include_occurrences else ():
         reference = candidates[item.move]
         prompt = build_occurrence_prompt(dance_spec, item)
         key = _digest(f"occurrence|{identity.cache_id}|{NORMALIZATION_VERSION}|"
@@ -317,7 +323,7 @@ def generate_dance_images(
         canonical, tuple(occurrences),
         canonical_contact_sheet_bytes({item.move.value: candidate_data[item.move]
                                        for item in canonical}),
-        occurrence_contact_sheet_bytes(occurrence_data),
+        occurrence_contact_sheet_bytes(occurrence_data) if occurrence_data else b"",
     )
 def regenerate_pose(output_dir: str | Path, move: DanceMove | str,
                     backend: DanceImageBackend | None = None) -> DanceImageSet:

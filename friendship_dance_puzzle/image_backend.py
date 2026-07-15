@@ -14,8 +14,12 @@ from typing import Any, Callable, Protocol, runtime_checkable
 
 from PIL import Image, ImageDraw
 
+from .dimensions import FIGURE_HEIGHT_PX, FIGURE_WIDTH_PX
 
-CANONICAL_SIZE = "1024x1536"
+CANONICAL_SIZE = f"{FIGURE_WIDTH_PX}x{FIGURE_HEIGHT_PX}"
+DEFAULT_DEPLOYMENT = "gpt-image-1.5"
+DEFAULT_GENERATION_API_VERSION = "2024-02-01"
+DEFAULT_EDITS_API_VERSION = "2025-04-01-preview"
 
 
 @dataclass(frozen=True)
@@ -93,13 +97,17 @@ class LazyAzureImageBackend:
     ) -> None:
         self._factory = factory or self._default_factory
         self._client: Any | None = None
-        endpoint = os.environ.get("AZURE_OPENAI_ENDPOINT", "")
+        endpoint = os.environ.get("IMAGE_ENDPOINT", "")
         endpoint_fingerprint = hashlib.sha256(endpoint.encode("utf-8")).hexdigest()[:16]
-        edit_version = edits_api_version or os.environ.get("IMAGE_EDITS_API_VERSION", "")
+        edit_version = edits_api_version or os.environ.get(
+            "IMAGE_EDITS_API_VERSION", DEFAULT_EDITS_API_VERSION
+        )
         self._identity = BackendIdentity(
-            "azure", deployment or os.environ.get("IMAGE_DEPLOYMENT", "gpt-image-1.5"),
-            deployment or os.environ.get("IMAGE_DEPLOYMENT", "gpt-image-1.5"),
-            api_version or os.environ.get("IMAGE_API_VERSION", "2024-02-01"),
+            "azure-ai-foundry",
+            deployment or os.environ.get("IMAGE_DEPLOYMENT", DEFAULT_DEPLOYMENT),
+            deployment or os.environ.get("IMAGE_DEPLOYMENT", DEFAULT_DEPLOYMENT),
+            api_version
+            or os.environ.get("IMAGE_API_VERSION", DEFAULT_GENERATION_API_VERSION),
             False, endpoint_fingerprint, edit_version,
         )
         self._edits_api_version = edit_version
@@ -126,7 +134,7 @@ class LazyAzureImageBackend:
         if self._client is None:
             try:
                 self._client = self._factory()
-            except Exception as error:
+            except (ImportError, OSError, RuntimeError, ValueError) as error:
                 raise BackendConfigurationError(
                     "unable to construct the Azure image client",
                     provider=self._identity.provider,
@@ -157,11 +165,11 @@ class FixtureDanceBackend:
                 f"fixture backend only supports {CANONICAL_SIZE}",
                 code="unsupported-size", operation="size", details={"size": size},
             )
-        return 1024, 1536
+        return FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX
 
     @staticmethod
     def _png(seed: bytes, *, edit: bool) -> bytes:
-        width, height = 1024, 1536
+        width, height = FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX
         image = Image.new("1", (width, height), 1)
         draw = ImageDraw.Draw(image)
         digest = hashlib.sha256(seed).digest()

@@ -10,19 +10,17 @@ from pathlib import Path
 from typing import Any, Mapping
 import xml.etree.ElementTree as ET
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from .artifact_io import canonical_json, sha256_bytes
+from .render_pdf import CALIBRATION_LENGTH_POINTS
 
 
 @dataclass(frozen=True)
 class VerificationResult:
     ok: bool
     errors: tuple[str, ...] = ()
-    details: Mapping[str, Any] = None  # type: ignore[assignment]
-
-    def __bool__(self) -> bool:
-        return self.ok
+    details: Mapping[str, Any] | None = None
 
 
 def _result(errors: list[str], details: Mapping[str, Any] | None = None) -> VerificationResult:
@@ -51,6 +49,7 @@ def verify_pdf(pdf: Any, *, expected_pages: int = 31) -> VerificationResult:
     raw = _bytes(pdf)
     try:
         from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
         reader = PdfReader(io.BytesIO(raw))
         if len(reader.pages) != expected_pages:
             errors.append(f"expected {expected_pages} pages, got {len(reader.pages)}")
@@ -67,9 +66,26 @@ def verify_pdf(pdf: Any, *, expected_pages: int = 31) -> VerificationResult:
             errors.append("piece-page print calibration annotations are missing")
         if raw.count(b"/Curve") == 0 and b" c" not in raw:
             errors.append("PDF does not contain a cubic path operator")
+        for index, page in enumerate(reader.pages[1:], 2):
+            previous_move: tuple[float, float] | None = None
+            has_calibration = False
+            for operands, operator in page.get_contents().operations:
+                if operator == b"m":
+                    previous_move = (float(operands[0]), float(operands[1]))
+                elif operator == b"l" and previous_move is not None:
+                    end = (float(operands[0]), float(operands[1]))
+                    if (
+                        abs(previous_move[1] - end[1]) < 0.01
+                        and abs(end[0] - previous_move[0] - CALIBRATION_LENGTH_POINTS)
+                        < 0.01
+                    ):
+                        has_calibration = True
+                        break
+            if not has_calibration:
+                errors.append(f"page {index} has no exact 50 mm calibration bar")
     except ImportError:
         errors.append("pypdf is required to verify PDFs")
-    except Exception as error:  # pypdf errors are reported, never hidden
+    except (OSError, PdfReadError, TypeError, ValueError) as error:
         errors.append(f"PDF is unreadable: {error}")
     return _result(errors, {"sha256": sha256_bytes(raw), "bytes": len(raw)})
 
@@ -92,17 +108,17 @@ def verify_geometry_report(report: Any, *, expected_pieces: int = 30,
             errors.append("geometry report row-major index is incomplete")
         if review_digest is not None and data.get("review_digest") != review_digest:
             errors.append("geometry approval is bound to another review")
-    except Exception as error:
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         errors.append(f"geometry report is invalid: {error}")
         data = {}
     return _result(errors, data)
 
 
 def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf",
-                   expected_pieces: int = 30) -> VerificationResult:
+                   expected_pieces: int = 30, expected_interior_edges: int = 49) -> VerificationResult:
     """Verify all Gate 4 artifacts and, when present, the published PDF."""
     root = Path(package)
-    artifact_root = root / "overlay" if (root / "overlay").is_dir() else root
+    artifact_root = root
     errors: list[str] = []
     overlay = _read(artifact_root, "overlay.png", errors)
     svg = _read(artifact_root, "cut-paths.svg", errors)
@@ -114,11 +130,11 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
         image = Image.open(io.BytesIO(overlay))
         if image.width < 1000 or image.height < 600:
             errors.append("overlay PNG is not high resolution")
-    except Exception as error:
+    except (OSError, UnidentifiedImageError) as error:
         errors.append(f"overlay PNG is unreadable: {error}")
     try:
         Image.open(io.BytesIO(heatmap)).verify()
-    except Exception as error:
+    except (OSError, UnidentifiedImageError) as error:
         errors.append(f"heatmap PNG is unreadable: {error}")
     ids: set[str] = set()
     try:
@@ -128,12 +144,12 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
             if identifier:
                 ids.add(identifier)
         if len(ids) != expected_pieces or not all(
-                identifier.startswith(("piece-", "P:")) for identifier in ids):
+                identifier.startswith("P:") for identifier in ids):
             errors.append("SVG does not contain exactly 30 piece IDs")
         if not any(element.tag.endswith("path") and " C " in
                    f" {element.attrib.get('d', '')} " for element in root_xml.iter()):
             errors.append("SVG cut paths do not contain cubic commands")
-    except Exception as error:
+    except (ET.ParseError, UnicodeError) as error:
         errors.append(f"cut-path SVG is invalid: {error}")
     try:
         data = json.loads(heat_json)
@@ -141,16 +157,22 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
             errors.append("content heatmap JSON has an invalid shape")
         elif len(data["cells"]) != expected_pieces:
             errors.append("content heatmap JSON does not cover all pieces")
-    except Exception as error:
+    except (UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         errors.append(f"content heatmap JSON is invalid: {error}")
     try:
         rows = list(csv.DictReader(io.StringIO(wrong_fit.decode("utf-8"))))
-        if len(rows) != expected_pieces:
-            errors.append("wrong-fit CSV does not contain 30 piece rows")
+        if len(rows) != expected_interior_edges:
+            errors.append(
+                f"wrong-fit CSV does not contain {expected_interior_edges} edge rows"
+            )
         if rows and set(rows[0]) != {
-                "piece_id", "figure_id", "waste", "nearest_alternatives"}:
+                "edge_id", "orientation", "nearest_nonmate_edge_id", "rms_mm",
+                "max_distance_mm", "contiguous_overlap_mm", "normal_mismatch_mm",
+                "both_traversals_pass"}:
             errors.append("wrong-fit CSV has an invalid header")
-    except Exception as error:
+        if any(row["both_traversals_pass"] != "false" for row in rows):
+            errors.append("wrong-fit CSV contains an unsafe compatible nonmate")
+    except (UnicodeError, csv.Error, TypeError, ValueError) as error:
         errors.append(f"wrong-fit CSV is invalid: {error}")
     try:
         report = json.loads(report_raw)
@@ -158,15 +180,23 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
             errors.append("geometry report index is incomplete")
         if report.get("approval") not in {"pending", "approved"}:
             errors.append("geometry report approval is invalid")
-    except Exception as error:
+        if report.get("wrong_fit", {}).get("unsafe_nonmate_count") != 0:
+            errors.append("geometry report contains unsafe nonmate fits")
+        if report.get("content_validation", {}).get("valid") is not True:
+            errors.append("geometry report content validation is not valid")
+    except (UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         errors.append(f"geometry report is invalid: {error}")
     pdf_path = root / pdf_name
-    pdf_result = verify_pdf(pdf_path) if pdf_path.is_file() else None
-    if pdf_result and not pdf_result.ok:
+    if not pdf_path.is_file():
+        errors.append(f"missing artifact: {pdf_name}")
+        pdf_result = None
+    else:
+        pdf_result = verify_pdf(pdf_path)
+    if pdf_result is not None and not pdf_result.ok:
         errors.extend(pdf_result.errors)
     details = {"overlay_sha256": sha256_bytes(overlay),
                "geometry_report_sha256": sha256_bytes(report_raw),
-               "pdf": pdf_result.details if pdf_result else None}
+               "pdf": pdf_result.details if pdf_result is not None else None}
     return _result(errors, details)
 
 
