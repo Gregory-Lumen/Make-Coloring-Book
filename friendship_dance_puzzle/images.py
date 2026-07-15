@@ -21,6 +21,7 @@ from .spec import (
     MoveOccurrence,
     PoseContract,
     build_spec,
+    move_label,
     spec_digest,
     validate_spec,
 )
@@ -268,9 +269,23 @@ def _sheet(items: Sequence[tuple[str, bytes]], *, columns: int = 5, cell: int = 
     return output.getvalue()
 def canonical_contact_sheet_bytes(images: Mapping[str, bytes] | Iterable[tuple[str, bytes]]) -> bytes:
     return _sheet(tuple(images.items()) if isinstance(images, Mapping) else tuple(images))
-def occurrence_contact_sheet_bytes(images: Mapping[int, bytes] | Iterable[tuple[int, bytes]]) -> bytes:
-    items = tuple((f"Occurrence {label}", data) for label, data in
-                  (images.items() if isinstance(images, Mapping) else images))
+
+
+def occurrence_review_label(occurrence: MoveOccurrence) -> str:
+    """Identify an occurrence's sequence, move, and assigned child for review."""
+    profiles = ", ".join(occurrence.metadata.profile_ids)
+    return f"Occurrence {occurrence.occurrence:02d}: {move_label(occurrence.move)} ({profiles})"
+
+
+def occurrence_contact_sheet_bytes(
+    images: Mapping[int, bytes] | Iterable[tuple[int, bytes]],
+    *,
+    labels: Mapping[int, str] | None = None,
+) -> bytes:
+    items = tuple(
+        ((labels or {}).get(number, f"Occurrence {number:02d}"), data)
+        for number, data in (images.items() if isinstance(images, Mapping) else images)
+    )
     return _sheet(items)
 def write_contact_sheet(path: str | Path, data: bytes, *, overwrite: bool = True) -> Path:
     destination = Path(path)
@@ -433,7 +448,13 @@ def generate_dance_images(
         canonical, tuple(occurrences),
         canonical_contact_sheet_bytes({item.move.value: candidate_data[item.move]
                                        for item in canonical}),
-        occurrence_contact_sheet_bytes(occurrence_data) if occurrence_data else b"",
+        occurrence_contact_sheet_bytes(
+            occurrence_data,
+            labels={
+                item.occurrence: occurrence_review_label(item)
+                for item in dance_spec.occurrences
+            },
+        ) if occurrence_data else b"",
     )
 def regenerate_pose(output_dir: str | Path, move: DanceMove | str,
                     backend: DanceImageBackend | None = None) -> DanceImageSet:

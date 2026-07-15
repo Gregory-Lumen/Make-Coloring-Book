@@ -35,6 +35,7 @@ from .images import (
     canonical_contact_sheet_bytes,
     generate_dance_images,
     occurrence_contact_sheet_bytes,
+    occurrence_review_label,
 )
 from .image_backend import BackendIdentity, FixtureDanceBackend, LazyAzureImageBackend
 from .manifests import (
@@ -153,6 +154,13 @@ def _occurrence_records(manifest: AssetManifest) -> dict[int, AssetRecord]:
     return records
 
 
+def _occurrence_labels() -> dict[int, str]:
+    return {
+        occurrence.occurrence: occurrence_review_label(occurrence)
+        for occurrence in SPEC.occurrences
+    }
+
+
 def _review_sheet(root: Path, stage: ApprovalStage, manifest: AssetManifest) -> bytes | None:
     if stage is ApprovalStage.CANONICALS:
         expected = canonical_contact_sheet_bytes({
@@ -163,7 +171,7 @@ def _review_sheet(root: Path, stage: ApprovalStage, manifest: AssetManifest) -> 
         expected = occurrence_contact_sheet_bytes({
             number: (root / item.path).read_bytes()
             for number, item in _occurrence_records(manifest).items()
-        })
+        }, labels=_occurrence_labels())
         path = root / "occurrence-sheet.png"
     else:
         return None
@@ -719,7 +727,7 @@ def _existing_sheet(args: argparse.Namespace, kind: str) -> int:
         data = occurrence_contact_sheet_bytes({
             number: (root / item.path).read_bytes()
             for number, item in _occurrence_records(manifest).items()
-        })
+        }, labels=_occurrence_labels())
     _write_once(root / name, data)
     print(f"Sheet ready: {root / name}")
     return 0

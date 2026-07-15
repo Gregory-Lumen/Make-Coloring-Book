@@ -10,7 +10,12 @@ from pypdf import PdfReader
 
 from friendship_dance_puzzle.cli import main
 from friendship_dance_puzzle.image_backend import FixtureDanceBackend, LazyAzureImageBackend
+from friendship_dance_puzzle.images import (
+    occurrence_contact_sheet_bytes,
+    occurrence_review_label,
+)
 from friendship_dance_puzzle.render_pdf import CALIBRATION_LENGTH_POINTS
+from friendship_dance_puzzle.spec import build_spec
 from friendship_dance_puzzle.verify import verify_package
 
 
@@ -44,6 +49,25 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
 
     _run(tmp_path, "approve-canonicals", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "generate-occurrences", "--offline")
+    occurrence_manifest = json.loads((tmp_path / "occurrence-manifest.json").read_text())
+    assets_by_number = {
+        int(item["asset_id"].split("-")[1]): item
+        for item in occurrence_manifest["assets"]
+    }
+    occurrence_labels = {
+        occurrence.occurrence: occurrence_review_label(occurrence)
+        for occurrence in build_spec().occurrences
+    }
+    expected_occurrence_sheet = occurrence_contact_sheet_bytes(
+        {
+            number: (tmp_path / item["path"]).read_bytes()
+            for number, item in assets_by_number.items()
+        },
+        labels=occurrence_labels,
+    )
+    assert (tmp_path / "occurrence-sheet.png").read_bytes() == expected_occurrence_sheet
+    assert occurrence_labels[3] == "Occurrence 03: Strong (child-15)"
+    assert occurrence_labels[6] == "Occurrence 06: Hooray (child-06)"
     _run(tmp_path, "approve-occurrences", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "generate-geometry")
     _run(tmp_path, "compose-poster")
