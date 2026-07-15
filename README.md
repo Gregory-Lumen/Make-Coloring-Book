@@ -177,3 +177,9 @@ Artifacts default to `output/friendship-dance-puzzle/`. Existing artifacts,
 manifests, and approvals are verified rather than silently replaced. Add
 `--online` to an explicit generation command to use Azure after a cache miss;
 fixture mode remains the default.
+
+For each provider response, the pipeline retains the exact source PNG under
+`images/raw/candidates/` or `images/raw/occurrences/` and records its
+content-addressed path and SHA-256 in `images/manifest.json` before
+normalizing it. These local forensic originals remain in the ignored output
+directory; only normalized images are included in a staged release.

@@ -9,7 +9,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 from friendship_dance_puzzle.cli import main
-from friendship_dance_puzzle.image_backend import LazyAzureImageBackend
+from friendship_dance_puzzle.image_backend import FixtureDanceBackend, LazyAzureImageBackend
 from friendship_dance_puzzle.render_pdf import CALIBRATION_LENGTH_POINTS
 from friendship_dance_puzzle.verify import verify_package
 
@@ -104,6 +104,55 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
     assert any("PDF is unreadable" in error for error in package_result.errors)
     assert main(["verify", "--output-dir", str(tmp_path)]) == 1
     pdf_path.write_bytes(first)
+
+
+def test_public_cli_retains_raw_canonical_responses(tmp_path: Path, monkeypatch, capsys) -> None:
+    class DistinctSourceBackend(FixtureDanceBackend):
+        def __init__(self) -> None:
+            self.generated = 0
+            self.provider_outputs: list[bytes] = []
+
+        def generate_image(self, prompt: str, size: str = "1024x1536") -> bytes:
+            self.generated += 1
+            with Image.open(BytesIO(super().generate_image(prompt, size))) as source:
+                image = source.convert("RGBA")
+            image.putpixel((0, 0), (200, 200, 200, 255))
+            stream = BytesIO()
+            image.save(stream, format="PNG")
+            response = stream.getvalue()
+            self.provider_outputs.append(response)
+            return response
+
+    backend = DistinctSourceBackend()
+    monkeypatch.setattr("friendship_dance_puzzle.cli._image_backend", lambda args: backend)
+
+    _run(tmp_path, "generate-canonicals", "--online")
+
+    cache = json.loads((tmp_path / "images" / "manifest.json").read_text(encoding="utf-8"))
+    assert len(cache["candidates"]) == 9
+    for record in cache["candidates"].values():
+        raw_path = tmp_path / "images" / "raw" / "candidates" / record["raw_path"]
+        raw = raw_path.read_bytes()
+        normalized = (tmp_path / "images" / "candidates" / record["path"]).read_bytes()
+        assert raw_path.name == record["raw_path"]
+        assert hashlib.sha256(raw).hexdigest() == record["raw_sha256"]
+        assert raw in backend.provider_outputs
+        assert raw != normalized
+    assert not any(
+        path.name == "raw"
+        for path in (tmp_path / "published" / "canonicals").rglob("*")
+    )
+
+    legacy_root = tmp_path / "legacy"
+    (legacy_root / "images").mkdir(parents=True)
+    (legacy_root / "images" / "manifest.json").write_text(
+        '{"schema_version":1}', encoding="utf-8"
+    )
+    assert main([
+        "generate-canonicals", "--online", "--output-dir", str(legacy_root)
+    ]) == 1
+    assert "unsupported dance image manifest" in capsys.readouterr().err
+    assert backend.generated == 9
 
 
 def test_azure_adapter_identity_and_single_edit_reference(monkeypatch) -> None:

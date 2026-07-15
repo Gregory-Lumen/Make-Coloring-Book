@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from hashlib import sha256
 from io import BytesIO
 from importlib.resources import files
 import json
 from pathlib import Path
+import subprocess
 
 import pytest
 from PIL import Image, ImageDraw
@@ -104,25 +106,75 @@ def test_image_generation_resumes_and_detects_corruption(tmp_path: Path) -> None
         def __init__(self) -> None:
             self.generated = 0
             self.edited = 0
+            self.provider_outputs: list[bytes] = []
+
+        @staticmethod
+        def source_bytes(data: bytes) -> bytes:
+            with Image.open(BytesIO(data)) as source:
+                image = source.convert("RGBA")
+            image.putpixel((0, 0), (200, 200, 200, 255))
+            stream = BytesIO()
+            image.save(stream, format="PNG")
+            return stream.getvalue()
 
         def generate_image(self, prompt: str, size: str = "1024x1536") -> bytes:
             self.generated += 1
-            return super().generate_image(prompt, size)
+            source = self.source_bytes(super().generate_image(prompt, size))
+            self.provider_outputs.append(source)
+            return source
 
         def edit_image(self, reference_png: bytes, prompt: str,
                        size: str = "1024x1536") -> bytes:
             self.edited += 1
-            return super().edit_image(reference_png, prompt, size)
+            source = self.source_bytes(super().edit_image(reference_png, prompt, size))
+            self.provider_outputs.append(source)
+            return source
 
     backend = CountingBackend()
     first = generate_dance_images(tmp_path, backend)
     assert (backend.generated, backend.edited) == (9, 15)
+    cache = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    for records, normalized_folder, raw_folder, expected_count in (
+        (cache["candidates"], "candidates", "candidates", 9),
+        (cache["occurrences"], "occurrences", "occurrences", 15),
+    ):
+        assert len(records) == expected_count
+        for record in records.values():
+            raw = (tmp_path / "raw" / raw_folder / record["raw_path"]).read_bytes()
+            normalized = (tmp_path / normalized_folder / record["path"]).read_bytes()
+            assert sha256(raw).hexdigest() == record["raw_sha256"]
+            assert raw in backend.provider_outputs
+            assert raw != normalized
+
     generate_dance_images(tmp_path, backend)
     assert (backend.generated, backend.edited) == (9, 15)
+
+    raw_path = tmp_path / "raw" / "candidates" / cache["candidates"]["jump"]["raw_path"]
+    raw_data = raw_path.read_bytes()
+    raw_path.write_bytes(b"corrupt")
+    with pytest.raises(CacheCorruptionError, match="cached raw image is corrupt"):
+        generate_dance_images(tmp_path, backend)
+    raw_path.write_bytes(raw_data)
 
     first.candidates[0].path.write_bytes(b"corrupt")
     with pytest.raises(CacheCorruptionError):
         generate_dance_images(tmp_path, backend)
+
+
+def test_custom_output_raw_responses_are_ignored() -> None:
+    repository = Path(__file__).parents[1]
+    result = subprocess.run(
+        [
+            "git",
+            "check-ignore",
+            "--quiet",
+            "--no-index",
+            "custom-output/images/raw/provider-response.png",
+        ],
+        cwd=repository,
+        check=False,
+    )
+    assert result.returncode == 0
 
 
 def test_immutable_release_and_approval_binding(tmp_path: Path) -> None:

@@ -19,7 +19,7 @@ from .spec import DanceMove, FriendshipDanceSpec, MoveOccurrence, PoseContract, 
 CANONICAL_DIMENSIONS = (FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX)
 NORMALIZATION_THRESHOLD = 200
 NORMALIZATION_VERSION = "friendship-dance-mode1-v1"
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 2
 MIN_FRAME_MARGIN = 16
 class ImageLayerError(ValueError):
     """Base error for invalid image bytes or cache state."""
@@ -173,14 +173,21 @@ def _cached(path: Path, expected: str | None) -> bytes | None:
             code="changed-cache",
         )
     return data
-def _entry_path(root: Path, entry: object, folder: str) -> tuple[Path, str] | None:
-    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+def _entry_path(
+    root: Path,
+    entry: object,
+    folder: str,
+    *,
+    path_key: str = "path",
+    digest_key: str = "sha256",
+) -> tuple[Path, str] | None:
+    if not isinstance(entry, dict) or not isinstance(entry.get(path_key), str):
         return None
-    name = entry["path"]
+    name = entry[path_key]
     if Path(name).name != name or Path(name).suffix != ".png":
         raise CacheCorruptionError("cache manifest contains an unsafe path",
                                    code="bad-manifest")
-    expected = entry.get("sha256")
+    expected = entry.get(digest_key)
     if not isinstance(expected, str) or len(expected) != 64:
         raise CacheCorruptionError("cache manifest contains an invalid digest",
                                    code="bad-manifest")
@@ -188,6 +195,24 @@ def _entry_path(root: Path, entry: object, folder: str) -> tuple[Path, str] | No
         raise CacheCorruptionError("cache path is not content addressed",
                                    code="bad-manifest")
     return root / folder / name, expected
+
+
+def _raw_cached(path: Path, expected: str) -> bytes:
+    try:
+        data = path.read_bytes()
+        _read_png(data)
+    except (OSError, ImageLayerError) as error:
+        raise CacheCorruptionError(
+            f"cached raw image is corrupt: {path}",
+            code="corrupt-raw-cache",
+        ) from error
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected:
+        raise CacheCorruptionError(
+            f"cached raw image digest changed: {path}",
+            code="changed-raw-cache",
+        )
+    return data
 def _sheet(items: Sequence[tuple[str, bytes]], *, columns: int = 5, cell: int = 256) -> bytes:
     if not items:
         raise ValueError("contact sheet needs at least one image")
@@ -269,24 +294,47 @@ def generate_dance_images(
         key = _digest(f"candidate|{identity.cache_id}|{NORMALIZATION_VERSION}|{prompt}")
         entry = old_index["candidates"].get(pose.move.value)
         cached = _entry_path(root, entry, "candidates")
+        raw_cached = _entry_path(
+            root,
+            entry,
+            "raw/candidates",
+            path_key="raw_path",
+            digest_key="raw_sha256",
+        )
         path, expected = cached if cached else (root / "candidates" / "missing.png", "")
         usable = isinstance(entry, dict) and entry.get("cache_key") == key
-        raw = None if pose.move in forced_poses or not usable or cached is None else _cached(path, expected)
-        if raw is None:
+        normalized = None
+        raw_path: Path | None = None
+        raw_digest = ""
+        if pose.move not in forced_poses and usable and cached is not None:
+            if raw_cached is None:
+                raise CacheCorruptionError(
+                    "cache manifest is missing raw candidate provenance",
+                    code="bad-manifest",
+                )
+            raw_path, raw_digest = raw_cached
+            _raw_cached(raw_path, raw_digest)
+            normalized = _cached(path, expected)
+        if normalized is None:
             if require_cached_candidates:
                 raise CacheCorruptionError(
                     f"approved canonical cache is unusable for {pose.move.value}",
                     code="stale-canonical-cache",
                 )
-            raw = normalize_png(service.generate_image(prompt, size=CANONICAL_SIZE))
-            digest = hashlib.sha256(raw).hexdigest()
+            source = service.generate_image(prompt, size=CANONICAL_SIZE)
+            raw_digest = hashlib.sha256(source).hexdigest()
+            raw_path = root / "raw" / "candidates" / (raw_digest + ".png")
+            _atomic_bytes(raw_path, source)
+            normalized = normalize_png(source)
+            digest = hashlib.sha256(normalized).hexdigest()
             path = root / "candidates" / (digest + ".png")
-            _atomic_bytes(path, raw)
-        digest = hashlib.sha256(raw).hexdigest()
+            _atomic_bytes(path, normalized)
+        digest = hashlib.sha256(normalized).hexdigest()
         candidates[pose.move] = CandidateRecord(pose.move, prompt, key, path, digest, digest)
-        candidate_data[pose.move] = raw
+        candidate_data[pose.move] = normalized
         old_index["candidates"][pose.move.value] = {"path": path.name, "sha256": digest,
-                                                     "cache_key": key}
+                                                     "cache_key": key, "raw_path": raw_path.name,
+                                                     "raw_sha256": raw_digest}
         _atomic_json(index_path, old_index)
     occurrences: list[OccurrenceRecord] = []
     occurrence_data: dict[int, bytes] = {}
@@ -297,25 +345,47 @@ def generate_dance_images(
                       f"{item.occurrence}|{reference.sha256}|{prompt}")
         entry = old_index["occurrences"].get(str(item.occurrence))
         cached = _entry_path(root, entry, "occurrences")
+        raw_cached = _entry_path(
+            root,
+            entry,
+            "raw/occurrences",
+            path_key="raw_path",
+            digest_key="raw_sha256",
+        )
         path, expected = cached if cached else (root / "occurrences" / "missing.png", "")
         usable = (isinstance(entry, dict) and entry.get("cache_key") == key
                   and entry.get("reference_sha256") == reference.sha256)
-        raw = None if item.occurrence in forced_occurrences or not usable or cached is None else _cached(path, expected)
-        if raw is None:
+        normalized = None
+        raw_path: Path | None = None
+        raw_digest = ""
+        if item.occurrence not in forced_occurrences and usable and cached is not None:
+            if raw_cached is None:
+                raise CacheCorruptionError(
+                    "cache manifest is missing raw occurrence provenance",
+                    code="bad-manifest",
+                )
+            raw_path, raw_digest = raw_cached
+            _raw_cached(raw_path, raw_digest)
+            normalized = _cached(path, expected)
+        if normalized is None:
             # This is the one and only reference allowed for this occurrence.
-            raw = normalize_png(service.edit_image(candidate_data[item.move], prompt,
-                                                   size=CANONICAL_SIZE))
-            digest = hashlib.sha256(raw).hexdigest()
+            source = service.edit_image(candidate_data[item.move], prompt, size=CANONICAL_SIZE)
+            raw_digest = hashlib.sha256(source).hexdigest()
+            raw_path = root / "raw" / "occurrences" / (raw_digest + ".png")
+            _atomic_bytes(raw_path, source)
+            normalized = normalize_png(source)
+            digest = hashlib.sha256(normalized).hexdigest()
             path = root / "occurrences" / (digest + ".png")
-            _atomic_bytes(path, raw)
-        digest = hashlib.sha256(raw).hexdigest()
+            _atomic_bytes(path, normalized)
+        digest = hashlib.sha256(normalized).hexdigest()
         record = OccurrenceRecord(item.occurrence, item.move, item.metadata.profile_ids,
                                   prompt, reference.sha256, key, path, digest)
         occurrences.append(record)
-        occurrence_data[item.occurrence] = raw
+        occurrence_data[item.occurrence] = normalized
         old_index["occurrences"][str(item.occurrence)] = {
             "path": path.name, "sha256": digest, "cache_key": key,
-            "reference_sha256": reference.sha256,
+            "reference_sha256": reference.sha256, "raw_path": raw_path.name,
+            "raw_sha256": raw_digest,
         }
         _atomic_json(index_path, old_index)
     canonical = tuple(candidates[pose.move] for pose in dance_spec.poses)

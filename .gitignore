@@ -16,6 +16,7 @@ output/birthday-lock-puzzle/
 output/friendship-dance-puzzle/
 
 # Unapproved Friendship Dance image and review material
+**/images/raw/
 friendship_dance_puzzle/**/raw/
 friendship_dance_puzzle/**/rejected/
 friendship_dance_puzzle/**/staging/
