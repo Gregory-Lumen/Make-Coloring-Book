@@ -117,6 +117,8 @@ INSTRUCTION_TEXTS = (
     ("right-instruction", "DANCE TOGETHER", PhysicalRect(936.0, 116.0, 288.0, 16.0)),
     ("middle-instruction-one", "DANCE!", PhysicalRect(680.0, 196.0, 150.0, 20.0)),
     ("middle-instruction-two", "TOGETHER!", PhysicalRect(680.0, 372.0, 150.0, 20.0)),
+    ("middle-instruction-three", "KEEP MOVING!", PhysicalRect(680.0, 548.0, 150.0, 20.0)),
+    ("middle-instruction-four", "HAVE FUN!", PhysicalRect(680.0, 654.0, 150.0, 20.0)),
 )
 
 
@@ -532,11 +534,7 @@ def _masks(geometry: PosterGeometry) -> tuple[SemanticMask, ...]:
 def caption_rects(
     placement: FigurePlacement, center_seam_mm: float
 ) -> tuple[PhysicalRect, PhysicalRect]:
-    if placement.column == 2:
-        return (
-            PhysicalRect(placement.rect.x_mm, placement.rect.bottom_mm + 8.0, 28.0, 20.0),
-            PhysicalRect(center_seam_mm + 18.0, placement.rect.bottom_mm + 8.0, 122.0, 20.0),
-        )
+    _ = center_seam_mm
     return (
         PhysicalRect(placement.rect.x_mm, placement.rect.bottom_mm + 8.0, 28.0, 20.0),
         PhysicalRect(
