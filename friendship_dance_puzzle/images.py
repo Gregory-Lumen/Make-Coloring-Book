@@ -15,12 +15,36 @@ from .image_backend import (
     CANONICAL_SIZE, BackendIdentity, DanceImageBackend, FixtureDanceBackend,
     LazyAzureImageBackend,
 )
-from .spec import DanceMove, FriendshipDanceSpec, MoveOccurrence, PoseContract, build_spec, validate_spec
+from .spec import (
+    DanceMove,
+    FriendshipDanceSpec,
+    MoveOccurrence,
+    PoseContract,
+    build_spec,
+    spec_digest,
+    validate_spec,
+)
 CANONICAL_DIMENSIONS = (FIGURE_WIDTH_PX, FIGURE_HEIGHT_PX)
 NORMALIZATION_THRESHOLD = 200
 NORMALIZATION_VERSION = "friendship-dance-mode1-v1"
+PROMPT_VERSION = "friendship-dance-canonical-prompt-v2"
 CACHE_SCHEMA_VERSION = 2
 MIN_FRAME_MARGIN = 16
+SHARED_COLORING_STYLE = (
+    "Movement and readability are the emphasis: use an energetic action pose with visibly "
+    "engaged joints and torso, dynamic asymmetry or weight shift where appropriate, and a "
+    "lively expression. Use a consistent simple friendly coloring-book style across every "
+    "pose: clean bold black outlines, white interior open coloring areas, consistent line "
+    "weight, and consistent child proportions. Never use a silhouette, solid-black body or "
+    "clothing mass, large filled region, shading, grayscale, hatching, gradient, scene, "
+    "background, floor, shadow, or text. Allow only a few simple outline motion or accent "
+    "marks local to the action when useful."
+)
+CANONICAL_FIGURE_CONSTRAINTS = (
+    "Show exactly one full-body human child, from head through both feet, fully visible with "
+    "a comfortable white margin. No chair, wheelchair, mobility aid, prop, animal, mascot, "
+    "costume, or second figure."
+)
 class ImageLayerError(ValueError):
     """Base error for invalid image bytes or cache state."""
     def __init__(self, message: str, *, code: str = "image-error", details: Mapping[str, object] | None = None) -> None:
@@ -125,28 +149,33 @@ class DanceImageSet:
     def poses(self) -> tuple[CandidateRecord, ...]:
         return self.candidates
 def build_pose_prompt(pose: PoseContract) -> str:
-    frog_constraints = (
-        "Exactly one generic stylized human child in a deep frog-like crouch. "
-        "Never draw a frog, animal, mascot, toy, prop, costume, or second figure. "
-        f"{pose.lower_body_action} "
-    ) if pose.move is DanceMove.FROG else ""
+    exclusions = "; ".join(pose.exclusions)
     return (
-        f"Friendship Dance coloring-page pose {pose.move.value}: {pose.body_action}; "
-        f"{pose.arm_action}; {pose.hand_action}; {pose.orientation.value}. {frog_constraints}"
-        "One centered child silhouette, bold closed black outlines, pure black and "
-        "white, isolated on white, no text, scenery, shading, gray, or color."
+        f"Friendship Dance coloring-page pose {pose.move.value}. Pose: {pose.body_action}; "
+        f"{pose.arm_action}; {pose.hand_action}; {pose.orientation.value}. "
+        f"Support: {pose.support.value}. {pose.accessibility_note} "
+        f"{pose.lower_body_action} Never include: {exclusions}. "
+        f"{CANONICAL_FIGURE_CONSTRAINTS} {SHARED_COLORING_STYLE}"
     )
+
+
 def build_occurrence_prompt(spec: FriendshipDanceSpec, occurrence: MoveOccurrence) -> str:
     profiles = {profile.profile_id: profile for profile in spec.profiles}
     descriptions = "; ".join(
         f"{profiles[item].name}: {profiles[item].feature_description}"
         for item in occurrence.metadata.profile_ids
     )
+    mobility = (
+        "A wheelchair is permitted only because this occurrence profile requests it. "
+        if any(profiles[item].wheelchair for item in occurrence.metadata.profile_ids)
+        else "No chair, wheelchair, or mobility aid. "
+    )
     return (
         f"Friendship Dance occurrence {occurrence.occurrence}, {occurrence.move.value}. "
-        f"Subject details: {descriptions}. {occurrence.metadata.accessibility_note} "
-        "Preserve the approved pose reference's framing and action. Use pure black "
-        "and white closed outlines only; no text, scenery, shading, gray, or color."
+        f"Subject details: {descriptions}. {occurrence.metadata.orientation.value}. "
+        f"{occurrence.metadata.accessibility_note} {occurrence.metadata.lower_body_adaptation} "
+        "Preserve the approved pose reference's full-body framing and action. "
+        f"{mobility}{SHARED_COLORING_STYLE}"
     )
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -262,6 +291,7 @@ def generate_dance_images(
     """Resume a cache, regenerating only missing, corrupt, or targeted records."""
     dance_spec = spec or build_spec()
     validate_spec(dance_spec)
+    dance_spec_digest = spec_digest(dance_spec)
     service = backend or LazyAzureImageBackend()
     identity = _identity(service)
     root = Path(output_dir)
@@ -296,7 +326,10 @@ def generate_dance_images(
     candidate_data: dict[DanceMove, bytes] = {}
     for pose in dance_spec.poses:
         prompt = build_pose_prompt(pose)
-        key = _digest(f"candidate|{identity.cache_id}|{NORMALIZATION_VERSION}|{prompt}")
+        key = _digest(
+            f"candidate|{identity.cache_id}|{NORMALIZATION_VERSION}|{PROMPT_VERSION}|"
+            f"{dance_spec_digest}|{prompt}"
+        )
         entry = old_index["candidates"].get(pose.move.value)
         cached = _entry_path(root, entry, "candidates")
         raw_cached = _entry_path(
@@ -346,8 +379,10 @@ def generate_dance_images(
     for item in dance_spec.occurrences if include_occurrences else ():
         reference = candidates[item.move]
         prompt = build_occurrence_prompt(dance_spec, item)
-        key = _digest(f"occurrence|{identity.cache_id}|{NORMALIZATION_VERSION}|"
-                      f"{item.occurrence}|{reference.sha256}|{prompt}")
+        key = _digest(
+            f"occurrence|{identity.cache_id}|{NORMALIZATION_VERSION}|{PROMPT_VERSION}|"
+            f"{dance_spec_digest}|{item.occurrence}|{reference.sha256}|{prompt}"
+        )
         entry = old_index["occurrences"].get(str(item.occurrence))
         cached = _entry_path(root, entry, "occurrences")
         raw_cached = _entry_path(

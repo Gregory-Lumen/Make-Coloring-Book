@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
 from importlib.resources import files
@@ -10,6 +11,7 @@ import subprocess
 import pytest
 from PIL import Image, ImageDraw
 
+import friendship_dance_puzzle.images as image_module
 from friendship_dance_puzzle.approvals import (
     ApprovalStage,
     create_approval,
@@ -42,7 +44,11 @@ from friendship_dance_puzzle.dimensions import (
 )
 from friendship_dance_puzzle.image_backend import FixtureDanceBackend
 from friendship_dance_puzzle.images import (
+    CANONICAL_FIGURE_CONSTRAINTS,
+    PROMPT_VERSION,
+    SHARED_COLORING_STYLE,
     CacheCorruptionError,
+    build_occurrence_prompt,
     build_pose_prompt,
     generate_dance_images,
     normalize_png,
@@ -55,9 +61,11 @@ from friendship_dance_puzzle.poster import (
 from friendship_dance_puzzle.render_pdf import build_pdf
 from friendship_dance_puzzle.render_preview import make_overlay_review
 from friendship_dance_puzzle.spec import (
+    BodySupport,
     DanceMove,
     HOORAY,
     MOVE_ORDER,
+    SubjectOrientation,
     build_spec,
     move_label,
     serialize_spec,
@@ -87,19 +95,71 @@ def test_spec_has_exact_order_and_accessibility_contracts() -> None:
     assert packaged == json.loads(serialize_spec(spec))
 
 
-def test_frog_prompt_requires_one_human_child_without_animal_figures() -> None:
-    frog = next(pose for pose in build_spec().poses if pose.move is DanceMove.FROG)
-    prompt = build_pose_prompt(frog)
+def test_pose_contracts_require_dynamic_full_body_human_actions() -> None:
+    poses = {pose.move: pose for pose in build_spec().poses}
 
-    assert frog.body_action == "child in a deep frog-like crouch"
-    assert frog.exclusions == (
-        "no hands on the floor",
-        "no frog, animal, mascot, toy, prop, costume, or second figure",
+    assert all(pose.support is BodySupport.STANDING for pose in poses.values())
+    assert all(
+        pose.lower_body_action
+        == "Show the complete human figure from head through both feet with a comfortable white margin."
+        for pose in poses.values()
     )
-    assert "Exactly one generic stylized human child in a deep frog-like crouch." in prompt
-    assert "Never draw a frog, animal, mascot, toy, prop, costume, or second figure." in prompt
-    assert frog.lower_body_action in prompt
-    assert "pure black and white" in prompt
+    assert poses[DanceMove.JUMP].body_action == (
+        "unmistakably airborne with both feet off the ground and knees bent"
+    )
+    assert poses[DanceMove.STOMP].orientation is SubjectOrientation.FORWARD
+    assert "impact marks" in poses[DanceMove.STOMP].hand_action
+    assert "curved outline motion lines" in poses[DanceMove.SPIN].hand_action
+    assert poses[DanceMove.FROG].orientation is SubjectOrientation.FORWARD
+    assert "no frog, animal, mascot, toy, prop, costume, or second figure" in poses[
+        DanceMove.FROG
+    ].exclusions
+    assert "standing upright" in poses[DanceMove.HOORAY].body_action
+    assert "subject-right arm bends upward and subject-left arm bends downward" in poses[
+        DanceMove.STRONG
+    ].arm_action
+    assert "subject-right arm extends diagonally" in poses[DanceMove.FINISH].arm_action
+    assert "standing full-body self-hug" in poses[DanceMove.HUG].body_action
+    assert "standing full-body active clap" in poses[DanceMove.CLAP].body_action
+
+
+def test_pose_prompts_apply_shared_style_and_move_specific_contracts() -> None:
+    required_style = (
+        "clean bold black outlines",
+        "white interior open coloring areas",
+        "Never use a silhouette",
+        "solid-black body or clothing mass",
+        "exactly one full-body human child",
+        "No chair, wheelchair, mobility aid, prop, animal, mascot, costume, or second figure",
+    )
+
+    assert PROMPT_VERSION == "friendship-dance-canonical-prompt-v2"
+    for pose in build_spec().poses:
+        prompt = build_pose_prompt(pose)
+        assert pose.body_action in prompt
+        assert pose.arm_action in prompt
+        assert pose.hand_action in prompt
+        assert pose.lower_body_action in prompt
+        assert all(exclusion in prompt for exclusion in pose.exclusions)
+        assert all(requirement in prompt for requirement in required_style)
+        assert CANONICAL_FIGURE_CONSTRAINTS in prompt
+        assert SHARED_COLORING_STYLE in prompt
+
+
+def test_occurrence_prompt_preserves_profile_adaptations() -> None:
+    spec = build_spec()
+    wheelchair = spec.occurrences[2]
+    spin = spec.occurrences[6]
+
+    wheelchair_prompt = build_occurrence_prompt(spec, wheelchair)
+    spin_prompt = build_occurrence_prompt(spec, spin)
+
+    assert wheelchair.metadata.orientation.value in wheelchair_prompt
+    assert wheelchair.metadata.lower_body_adaptation in wheelchair_prompt
+    assert "A wheelchair is permitted only because this occurrence profile requests it." in wheelchair_prompt
+    assert spin.metadata.orientation.value in spin_prompt
+    assert spin.metadata.lower_body_adaptation in spin_prompt
+    assert "No chair, wheelchair, or mobility aid." in spin_prompt
 
 
 def test_normalization_is_mode_one_and_deterministic() -> None:
@@ -175,6 +235,38 @@ def test_image_generation_resumes_and_detects_corruption(tmp_path: Path) -> None
     first.candidates[0].path.write_bytes(b"corrupt")
     with pytest.raises(CacheCorruptionError):
         generate_dance_images(tmp_path, backend)
+
+
+def test_canonical_cache_invalidates_for_prompt_and_spec_versions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    class CountingBackend(FixtureDanceBackend):
+        def __init__(self) -> None:
+            self.generated = 0
+            self.edited = 0
+
+        def generate_image(self, prompt: str, size: str = "1024x1536") -> bytes:
+            self.generated += 1
+            return super().generate_image(prompt, size)
+
+        def edit_image(self, reference_png: bytes, prompt: str,
+                       size: str = "1024x1536") -> bytes:
+            self.edited += 1
+            return super().edit_image(reference_png, prompt, size)
+
+    backend = CountingBackend()
+    generate_dance_images(tmp_path, backend)
+    assert (backend.generated, backend.edited) == (9, 15)
+
+    monkeypatch.setattr(image_module, "PROMPT_VERSION", "friendship-dance-canonical-prompt-test")
+    generate_dance_images(tmp_path, backend)
+    assert (backend.generated, backend.edited) == (18, 30)
+
+    spec = build_spec()
+    updated_profile = replace(spec.profiles[0], name="Updated canonical profile")
+    updated_spec = replace(spec, profiles=(updated_profile, *spec.profiles[1:]))
+    generate_dance_images(tmp_path, backend, spec=updated_spec)
+    assert (backend.generated, backend.edited) == (27, 45)
 
 
 def test_custom_output_raw_responses_are_ignored() -> None:
