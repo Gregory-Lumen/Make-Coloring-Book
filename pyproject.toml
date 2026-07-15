@@ -8,18 +8,21 @@ dependencies = [
     "fpdf2>=2.8.3",
     "openai>=2.30.0",
     "pillow>=12.2.0",
+    "pypdf>=6.0.0",
     "python-dotenv>=1.2.2",
+    "reportlab>=4.4.9",
     "requests>=2.33.1",
+    "shapely>=2.0.0",
 ]
 
 [project.scripts]
 make-coloring-book = "main:main"
 birthday-lock-puzzle = "birthday_lock_puzzle.cli:main"
+friendship-dance-puzzle = "friendship_dance_puzzle.cli:main"
 
 [dependency-groups]
 dev = [
     "pytest>=8.4.2",
-    "pypdf>=6.0.0",
 ]
 
 [build-system]
@@ -34,4 +37,5 @@ only-include = [
     "parser.py",
     "prompt.py",
     "birthday_lock_puzzle",
+    "friendship_dance_puzzle",
 ]

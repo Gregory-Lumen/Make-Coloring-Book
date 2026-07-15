@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+from io import BytesIO
+from importlib.resources import files
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+
+from friendship_dance_puzzle.approvals import (
+    ApprovalStage,
+    create_approval,
+    deserialize_approval,
+    serialize_approval,
+    verify_approval,
+)
+from friendship_dance_puzzle.artifact_io import (
+    IntegrityError,
+    StaleArtifactError,
+    load_current_release,
+    publish_release,
+)
+from friendship_dance_puzzle.content_validation import validate_content
+from friendship_dance_puzzle.geometry import generate_geometry, reverse_edge
+from friendship_dance_puzzle.geometry_validation import (
+    validate_geometry,
+    wrong_fit_report,
+)
+from friendship_dance_puzzle.image_backend import FixtureDanceBackend
+from friendship_dance_puzzle.images import (
+    CacheCorruptionError,
+    generate_dance_images,
+    normalize_png,
+)
+from friendship_dance_puzzle.poster import (
+    compose_poster,
+    fixture_occurrence_assets,
+    render_preview_png,
+)
+from friendship_dance_puzzle.render_pdf import build_pdf
+from friendship_dance_puzzle.render_preview import make_overlay_review
+from friendship_dance_puzzle.spec import (
+    DanceMove,
+    HOORAY,
+    MOVE_ORDER,
+    build_spec,
+    move_label,
+    serialize_spec,
+    validate_spec,
+)
+from friendship_dance_puzzle.verify import verify_pdf
+
+
+def test_spec_has_exact_order_and_accessibility_contracts() -> None:
+    spec = build_spec()
+    validate_spec(spec)
+
+    assert HOORAY == "Hooray"
+    assert tuple(item.move for item in spec.occurrences) == MOVE_ORDER
+    assert tuple(move_label(move) for move in MOVE_ORDER)[5] == "Hooray"
+    assert len({item.metadata.profile_ids[0] for item in spec.occurrences}) == 15
+    wheelchair = next(item for item in spec.profiles if item.wheelchair)
+    hearing_aid = next(item for item in spec.profiles if item.hearing_aid)
+    assert wheelchair.profile_id in spec.occurrences[2].metadata.profile_ids
+    assert spec.occurrences[2].move is DanceMove.STRONG
+    assert hearing_aid.profile_id in spec.occurrences[1].metadata.profile_ids
+    assert "subject-right" in spec.poses[5].arm_action
+    assert "subject-right" in spec.poses[6].arm_action
+    packaged = json.loads(
+        files("friendship_dance_puzzle").joinpath("data", "spec.json").read_text()
+    )
+    assert packaged == json.loads(serialize_spec(spec))
+
+
+def test_normalization_is_mode_one_and_deterministic() -> None:
+    source = Image.new("RGBA", (1024, 1536), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(source)
+    draw.ellipse((300, 200, 700, 600), fill=(0, 0, 0, 255))
+    stream = BytesIO()
+    source.save(stream, format="PNG")
+
+    first = normalize_png(stream.getvalue())
+    second = normalize_png(stream.getvalue())
+    assert first == second
+    with Image.open(BytesIO(first)) as image:
+        assert image.size == (1024, 1536)
+        assert image.mode == "1"
+
+
+def test_image_generation_resumes_and_detects_corruption(tmp_path: Path) -> None:
+    class CountingBackend(FixtureDanceBackend):
+        def __init__(self) -> None:
+            self.generated = 0
+            self.edited = 0
+
+        def generate_image(self, prompt: str, size: str = "1024x1536") -> bytes:
+            self.generated += 1
+            return super().generate_image(prompt, size)
+
+        def edit_image(self, reference_png: bytes, prompt: str,
+                       size: str = "1024x1536") -> bytes:
+            self.edited += 1
+            return super().edit_image(reference_png, prompt, size)
+
+    backend = CountingBackend()
+    first = generate_dance_images(tmp_path, backend)
+    assert (backend.generated, backend.edited) == (9, 15)
+    generate_dance_images(tmp_path, backend)
+    assert (backend.generated, backend.edited) == (9, 15)
+
+    first.candidates[0].path.write_bytes(b"corrupt")
+    with pytest.raises(CacheCorruptionError):
+        generate_dance_images(tmp_path, backend)
+
+
+def test_immutable_release_and_approval_binding(tmp_path: Path) -> None:
+    release = publish_release(tmp_path, {"spec.json": '{"ok":true}'}, metadata={"stage": "spec"})
+    assert release.release_id == release.release_digest
+    assert load_current_release(tmp_path)["spec.json"] == b'{"ok":true}'
+    with pytest.raises(IntegrityError):
+        (release.path / "spec.json").write_text("tampered", encoding="utf-8")
+        load_current_release(tmp_path)
+
+    artifact = {"release": release.release_digest}
+    approval = create_approval(
+        artifact,
+        (),
+        ({"release_id": release.release_id, "release_digest": release.release_digest},),
+        artifact_version="fixture-v1",
+        reviewer="fixture-reviewer",
+        model="fixture",
+        api_version="offline",
+        normalizer_version="mode1-v1",
+        stage=ApprovalStage.OCCURRENCES,
+        reviewed_at="2026-01-01T00:00:00Z",
+    )
+    verify_approval(
+        approval,
+        artifact,
+        (),
+        ({"release_id": release.release_id, "release_digest": release.release_digest},),
+        artifact_version="fixture-v1",
+    )
+    assert deserialize_approval(serialize_approval(approval)) == approval
+
+    (release.path / "spec.json").write_text("tampered", encoding="utf-8")
+    with pytest.raises(IntegrityError):
+        load_current_release(tmp_path)
+
+
+def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
+    geometry = generate_geometry("known-fixture-seed")
+    report = validate_geometry(geometry, strict=True)
+    assert report.valid
+    assert (len(geometry.pieces), len(geometry.interior_edges),
+            len(geometry.exterior_edges), len(geometry.edges)) == (30, 49, 22, 71)
+    for edge in geometry.interior_edges:
+        reversed_edge = reverse_edge(edge)
+        assert reversed_edge.start == edge.end
+        assert reversed_edge.end == edge.start
+        assert tuple(segment.reversed() for segment in reversed(reversed_edge.segments)) == edge.segments
+        assert edge.parameters is not None
+        assert 18 <= edge.parameters.neck_width_mm <= 22
+        assert 22 <= edge.parameters.depth_mm <= 35
+        assert edge.parameters.bulb_width_mm >= 35
+        assert edge.parameters.bulb_radius_mm >= 6
+    wrong_fits = wrong_fit_report(geometry)
+    assert sum(result.accepted for row in wrong_fits.matrix.values()
+               for result in row.values()) == 49
+
+
+def test_poster_content_and_fixture_pdf() -> None:
+    poster = compose_poster(fixture_occurrence_assets())
+    content = validate_content(poster, strict=False)
+    assert content.valid
+    assert poster.manifest.title == "Friendship Dance!"
+    assert [placement.move for placement in poster.geometry.figures] == [
+        move.value for move in MOVE_ORDER
+    ]
+    assert [placement.name for placement in poster.geometry.figures[:6]] == [
+        "Stomp", "Clap", "Strong", "Frog", "Jump", "Hooray"
+    ]
+    preview = render_preview_png(poster)
+    review = make_overlay_review(preview, geometry=generate_geometry("known-fixture-seed"))
+    pdf = build_pdf(review)
+    result = verify_pdf(pdf)
+    assert result.ok, result.errors

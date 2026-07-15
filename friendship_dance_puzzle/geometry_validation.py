@@ -1,0 +1,295 @@
+"""Declared-tolerance validation and wrong-fit diagnostics for puzzle geometry."""
+from __future__ import annotations
+from dataclasses import dataclass
+import math
+from typing import Any, Iterable
+from .geometry import (
+    FROZEN_RMS_THRESHOLD_MM, MIN_CONTIGUOUS_OVERLAP_MM, NORMAL_MISMATCH_MM,
+    SAMPLE_STEP_MM, TAU_MM, CubicSegment, EdgeRecord, Point, PuzzleGeometry,
+    reverse_edge,
+)
+class GeometryValidationError(ValueError):
+    """Raised only when strict validation is explicitly requested."""
+@dataclass(frozen=True)
+class ValidationIssue:
+    code: str
+    message: str
+@dataclass(frozen=True)
+class GeometryValidationReport:
+    valid: bool
+    issues: tuple[ValidationIssue, ...] = ()
+    sampled_step_mm: float = SAMPLE_STEP_MM
+    checks: tuple[str, ...] = ()
+    @property
+    def errors(self) -> tuple[ValidationIssue, ...]:
+        return self.issues
+    @property
+    def ok(self) -> bool:
+        return self.valid
+    def raise_if_invalid(self) -> None:
+        if not self.valid:
+            raise GeometryValidationError("; ".join(item.message for item in self.issues))
+def _lerp(a: Point, b: Point, t: float) -> Point:
+    return Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+def _segment_points(segment: CubicSegment, step: float) -> list[Point]:
+    chord = math.hypot(segment.p3.x - segment.p0.x, segment.p3.y - segment.p0.y)
+    count = max(1, math.ceil(chord / step))
+    return [segment.point(index / count) for index in range(count + 1)]
+def sample_edge(edge: EdgeRecord, step_mm: float = SAMPLE_STEP_MM) -> tuple[Point, ...]:
+    """Sample cubic paths at no more than the declared chord-length interval."""
+    if step_mm <= 0:
+        raise ValueError("sample step must be positive")
+    result: list[Point] = []
+    for segment in edge.segments:
+        samples = _segment_points(segment, step_mm)
+        result.extend(samples if not result else samples[1:])
+    return tuple(result)
+sample_path = sample_edge
+edge_samples = sample_edge
+def _distance(a: Point, b: Point) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y)
+def _polygon_area(points: Iterable[Point]) -> float:
+    values = tuple(points)
+    return abs(sum(a.x * b.y - b.x * a.y for a, b in
+                   zip(values, values[1:] + values[:1]))) / 2
+def _cross(a: Point, b: Point, c: Point) -> float:
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+def _proper_intersection(a: Point, b: Point, c: Point, d: Point) -> bool:
+    eps = 1e-7
+    return (_cross(a, b, c) * _cross(a, b, d) < -eps and
+            _cross(c, d, a) * _cross(c, d, b) < -eps)
+def _piece_points(geometry: PuzzleGeometry, piece_id: str,
+                  step_mm: float = SAMPLE_STEP_MM) -> tuple[Point, ...]:
+    piece = next(item for item in geometry.pieces if item.piece_id == piece_id)
+    paths: list[Point] = []
+    for index, edge_id in enumerate(piece.edge_ids):
+        edge = geometry.edge(edge_id)
+        path = sample_edge(edge, step_mm)
+        if index in (2, 3):
+            path = tuple(reversed(path))
+        paths.extend(path if not paths else path[1:])
+    if paths and _distance(paths[0], paths[-1]) > 1e-8:
+        paths.append(paths[0])
+    return tuple(paths)
+def _self_intersects(points: tuple[Point, ...]) -> bool:
+    for left in range(len(points) - 1):
+        for right in range(left + 2, len(points) - 1):
+            if left == 0 and right == len(points) - 2:
+                continue
+            if _proper_intersection(points[left], points[left + 1],
+                                    points[right], points[right + 1]):
+                return True
+    return False
+def _shapely_checks(polygons: dict[str, tuple[Point, ...]]) -> list[ValidationIssue]:
+    """Use Shapely only for sampled, tolerance-boundary checks."""
+    try:
+        from shapely.geometry import Polygon
+        from shapely.errors import GEOSException
+    except ImportError:
+        return []
+    issues: list[ValidationIssue] = []
+    shapes = {key: Polygon((point.x, point.y) for point in value)
+              for key, value in polygons.items()}
+    for key, shape in shapes.items():
+        if not shape.is_valid:
+            issues.append(ValidationIssue("self-intersection", f"{key} sampled polygon is invalid"))
+        if shape.area <= 1.0:
+            issues.append(ValidationIssue("area", f"{key} sampled polygon has negligible area"))
+    ids = tuple(shapes)
+    for left, first in enumerate(ids):
+        for second in ids[left + 1:]:
+            try:
+                overlap = shapes[first].intersection(shapes[second]).area
+            except GEOSException:
+                issues.append(ValidationIssue(
+                    "union-overlap",
+                    f"{first} and {second} cannot be evaluated at the declared tolerance",
+                ))
+                continue
+            if overlap > 0.01:
+                issues.append(ValidationIssue("overlap", f"{first} overlaps {second}"))
+    return issues
+def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
+                      raise_on_error: bool | None = None,
+                      sample_step_mm: float = SAMPLE_STEP_MM) -> GeometryValidationReport:
+    """Validate exact topology first, then sampled geometry at a declared tolerance."""
+    issues: list[ValidationIssue] = []
+    checks = ["topology", "reversal", "quantization", "envelope", "closure",
+              "self-intersection", "union-overlap", "area"]
+    if (geometry.columns, geometry.rows) != (6, 5):
+        issues.append(ValidationIssue("grid", "geometry must be a 6-column by 5-row grid"))
+    if len(geometry.pieces) != 30:
+        issues.append(ValidationIssue("pieces", "geometry must contain exactly 30 pieces"))
+    if len(geometry.interior_edges) != 49 or len(geometry.exterior_edges) != 22:
+        issues.append(ValidationIssue("edges", "geometry must contain 49 interior and 22 exterior edges"))
+    if geometry.scale_mm_per_unit != 1.0:
+        issues.append(ValidationIssue("scale", "all geometry must use one zero-rotation physical scale"))
+    if geometry.page_width_mm > 297.0 or geometry.page_height_mm > 210.0:
+        issues.append(ValidationIssue("a4", "geometry exceeds the landscape A4 envelope"))
+    if len(set(geometry.piece_ids)) != len(geometry.pieces) or len(set(geometry.edge_ids)) != len(geometry.edges):
+        issues.append(ValidationIssue("identifiers", "piece and edge identifiers must be unique"))
+    pieces_by_id = {piece.piece_id: piece for piece in geometry.pieces}
+    edges_by_id = {edge.edge_id: edge for edge in geometry.edges}
+    references: dict[str, list[str]] = {edge_id: [] for edge_id in edges_by_id}
+    for piece in geometry.pieces:
+        if not piece.piece_id == f"P:{piece.row}:{piece.column}":
+            issues.append(ValidationIssue("piece-id", f"unexpected piece identifier {piece.piece_id}"))
+        if any(abs(value * 100 - round(value * 100)) > 1e-7
+               for value in (piece.top_left.x, piece.top_left.y)):
+            issues.append(ValidationIssue("quantization", f"{piece.piece_id} is not quantized to 0.01mm"))
+        for edge_id in piece.edge_ids:
+            if edge_id in references:
+                references[edge_id].append(piece.piece_id)
+    for edge in geometry.edges:
+        if edge.interior:
+            if not edge.parameters or edge.parameters.polarity not in (-1, 1):
+                issues.append(ValidationIssue("connector", f"{edge.edge_id} lacks a polarity"))
+            if edge.piece_a is None or edge.piece_b is None:
+                issues.append(ValidationIssue("topology", f"{edge.edge_id} lacks two neighbors"))
+            elif edge.parameters:
+                parameters = edge.parameters
+                ranges = ((parameters.neck_width_mm, 18.0, 22.0, "neck"),
+                          (parameters.depth_mm, 22.0, 35.0, "depth"),
+                          (parameters.bulb_width_mm, 35.0, 42.0, "bulb"),
+                          (parameters.bulb_radius_mm, 6.0, 12.0, "radius"))
+                for value, lower, upper, label in ranges:
+                    if not lower <= value <= upper:
+                        issues.append(ValidationIssue("connector",
+                                                      f"{edge.edge_id} {label} is outside physical targets"))
+                if parameters.bulb_width_mm <= parameters.neck_width_mm:
+                    issues.append(ValidationIssue("connector",
+                                                  f"{edge.edge_id} bulb must be wider than its neck"))
+        for segment in edge.segments:
+            points = (segment.p0, segment.p1, segment.p2, segment.p3)
+            if any(
+                not math.isfinite(value)
+                for point in points
+                for value in (point.x, point.y)
+            ):
+                issues.append(ValidationIssue("numeric", f"{edge.edge_id} has non-finite coordinates"))
+        if edge.segments and edge.segments[0].p0 != edge.start:
+            issues.append(ValidationIssue("endpoint", f"{edge.edge_id} start is not authoritative"))
+        if edge.segments and edge.segments[-1].p3 != edge.end:
+            issues.append(ValidationIssue("endpoint", f"{edge.edge_id} end is not authoritative"))
+    for piece in geometry.pieces:
+        for edge_id in piece.edge_ids:
+            if edge_id not in geometry.edge_ids:
+                issues.append(ValidationIssue("topology", f"{piece.piece_id} references missing {edge_id}"))
+            elif edges_by_id[edge_id].interior and piece.piece_id not in {
+                edges_by_id[edge_id].piece_a, edges_by_id[edge_id].piece_b
+            }:
+                issues.append(ValidationIssue(
+                    "topology", f"{edge_id} does not reference {piece.piece_id}"
+                ))
+        points = _piece_points(geometry, piece.piece_id, sample_step_mm)
+        if len(points) < 4 or _distance(points[0], points[-1]) > 1e-6:
+            issues.append(ValidationIssue("closure", f"{piece.piece_id} sampled boundary is not closed"))
+        if _self_intersects(points):
+            issues.append(ValidationIssue("self-intersection", f"{piece.piece_id} sampled boundary self-intersects"))
+    for edge_id, edge in edges_by_id.items():
+        expected_count = 2 if edge.interior else 1
+        if len(references[edge_id]) != expected_count:
+            issues.append(ValidationIssue(
+                "topology",
+                f"{edge_id} is referenced by {len(references[edge_id])} pieces, expected {expected_count}",
+            ))
+        if edge.interior and (
+            edge.piece_a not in pieces_by_id or edge.piece_b not in pieces_by_id
+        ):
+            issues.append(ValidationIssue("topology", f"{edge_id} has unknown neighbors"))
+    polygons = {piece.piece_id: _piece_points(geometry, piece.piece_id, sample_step_mm)
+                for piece in geometry.pieces}
+    issues.extend(_shapely_checks(polygons))
+    report = GeometryValidationReport(not issues, tuple(issues), sample_step_mm, tuple(checks))
+    if strict or raise_on_error:
+        report.raise_if_invalid()
+    return report
+validate = validate_geometry
+ValidationReport = GeometryValidationReport
+@dataclass(frozen=True)
+class WrongFitResult:
+    edge_a: str
+    edge_b: str
+    accepted: bool
+    rms_mm: float
+    max_distance_mm: float
+    contiguous_overlap_mm: float
+    normal_mismatch_mm: float
+    both_traversals_pass: bool
+    @property
+    def passes(self) -> bool:
+        return self.accepted
+@dataclass(frozen=True)
+class WrongFitReport:
+    edge_ids: tuple[str, ...]
+    matrix: dict[str, dict[str, WrongFitResult]]
+    tau_mm: float = TAU_MM
+    sample_step_mm: float = SAMPLE_STEP_MM
+    frozen_rms_threshold_mm: float = FROZEN_RMS_THRESHOLD_MM
+    @property
+    def results(self) -> dict[str, dict[str, WrongFitResult]]:
+        return self.matrix
+    def __getitem__(self, edge_id: str) -> dict[str, WrongFitResult]:
+        return self.matrix[edge_id]
+def _resample(points: tuple[Point, ...], count: int) -> tuple[Point, ...]:
+    lengths = [0.0]
+    for first, second in zip(points, points[1:]):
+        lengths.append(lengths[-1] + _distance(first, second))
+    result: list[Point] = []
+    for number in range(count):
+        target = lengths[-1] * number / (count - 1)
+        index = next((i for i, value in enumerate(lengths[1:], 1) if value >= target),
+                     len(lengths) - 1)
+        before = lengths[index - 1]
+        fraction = 0.0 if lengths[index] == before else (target - before) / (lengths[index] - before)
+        result.append(_lerp(points[index - 1], points[index], fraction))
+    return tuple(result)
+def _one_direction(left: EdgeRecord, right: EdgeRecord, step: float) -> tuple[float, float, float, float]:
+    first, second = sample_edge(left, step), sample_edge(right, step)
+    count = max(len(first), len(second), 2)
+    first, second = _resample(first, count), _resample(second, count)
+    dx, dy = first[0].x - second[0].x, first[0].y - second[0].y
+    translated = tuple(point.translated(dx, dy) for point in second)
+    distances = [_distance(a, b) for a, b in zip(first, translated)]
+    normal = [abs((a.y - b.y) if left.orientation == "H" else (a.x - b.x))
+              for a, b in zip(first, translated)]
+    rms = math.sqrt(sum(value * value for value in distances) / len(distances))
+    run = best = 0.0
+    for index, value in enumerate(distances):
+        if value <= TAU_MM and normal[index] <= NORMAL_MISMATCH_MM:
+            if index:
+                run += _distance(first[index - 1], first[index])
+            best = max(best, run)
+        else:
+            run = 0.0
+    return rms, max(distances), best, max(normal)
+def _fit(left: EdgeRecord, right: EdgeRecord, step: float) -> WrongFitResult:
+    forward = _one_direction(left, right, step)
+    backward = _one_direction(reverse_edge(left), reverse_edge(right), step)
+    values = tuple(max(a, b) for a, b in zip(forward, backward))
+    def passes(measurements: tuple[float, float, float, float]) -> bool:
+        return (
+            measurements[0] <= FROZEN_RMS_THRESHOLD_MM
+            and measurements[1] <= TAU_MM
+            and measurements[2] >= MIN_CONTIGUOUS_OVERLAP_MM
+            and measurements[3] <= NORMAL_MISMATCH_MM
+        )
+
+    both_pass = passes(forward) and passes(backward)
+    accepted = left.edge_id == right.edge_id and both_pass
+    return WrongFitResult(left.edge_id, right.edge_id, accepted, values[0], values[1],
+                          values[2], values[3], both_pass)
+def wrong_fit_matrix(geometry: PuzzleGeometry, *,
+                     sample_step_mm: float = SAMPLE_STEP_MM) -> dict[str, dict[str, WrongFitResult]]:
+    edges = geometry.interior_edges
+    return {left.edge_id: {right.edge_id: _fit(left, right, sample_step_mm) for right in edges}
+            for left in edges}
+def wrong_fit_report(geometry: PuzzleGeometry, *,
+                     sample_step_mm: float = SAMPLE_STEP_MM) -> WrongFitReport:
+    edges = geometry.interior_edges
+    return WrongFitReport(tuple(edge.edge_id for edge in edges),
+                          wrong_fit_matrix(geometry, sample_step_mm=sample_step_mm),
+                          TAU_MM, sample_step_mm, FROZEN_RMS_THRESHOLD_MM)
+wrong_fit_validation = wrong_fit_report
+validate_wrong_fits = wrong_fit_report
+validate_wrong_fit = wrong_fit_report

@@ -151,3 +151,29 @@ Approved normalized symbol PNGs are stored in
 manifest are stored in `birthday_lock_puzzle/data/`; raw generation files,
 contact sheets, PDFs, and intermediates stay under the ignored output folder.
 Use `--offline` only for deterministic local fixture runs.
+
+## Friendship Dance
+
+The gated `friendship-dance-puzzle` pipeline is offline-first and keeps each
+generation, review, and publication step explicit:
+
+```bash
+uv run friendship-dance-puzzle generate-canonicals --offline
+uv run friendship-dance-puzzle make-canonical-sheet
+uv run friendship-dance-puzzle approve-canonicals
+uv run friendship-dance-puzzle generate-occurrences --offline
+uv run friendship-dance-puzzle make-occurrence-sheet
+uv run friendship-dance-puzzle approve-occurrences
+uv run friendship-dance-puzzle generate-geometry
+uv run friendship-dance-puzzle compose-poster
+uv run friendship-dance-puzzle approve-poster
+uv run friendship-dance-puzzle make-overlay-review
+uv run friendship-dance-puzzle approve-overlay
+uv run friendship-dance-puzzle build-pdf
+uv run friendship-dance-puzzle verify
+```
+
+Artifacts default to `output/friendship-dance-puzzle/`. Existing artifacts,
+manifests, and approvals are verified rather than silently replaced. Add
+`--online` to an explicit generation command to use Azure after a cache miss;
+fixture mode remains the default.
