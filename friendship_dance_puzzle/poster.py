@@ -527,7 +527,7 @@ def _make_geometry(
         ),
     )
     max_ink_width = max(common_ink_height * ratio for ratio in ratios.values())
-    column_centres = (142.0, 425.0, 708.0)
+    column_centres = (160.0, 425.0, 690.0)
     figure_tops = tuple(186.0 + 253.0 * index for index in range(5))
     figures: list[FigurePlacement] = []
     poses = {p.move: p for p in spec.poses}
@@ -610,9 +610,9 @@ def caption_rects(
 
 
 def caption_anchor(placement: FigurePlacement) -> tuple[float, str]:
-    """Use natural caption metrics without clipping the outer portrait columns."""
+    """Center every natural-metric caption beneath its associated figure."""
     centre = placement.rect.x_mm + placement.rect.width_mm / 2
-    return (centre, "end") if placement.column == 2 else (centre, "middle")
+    return centre, "middle"
 
 
 def _svg(

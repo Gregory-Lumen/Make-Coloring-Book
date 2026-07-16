@@ -611,8 +611,11 @@ def test_poster_content_and_fixture_pdf() -> None:
     for placement in poster.geometry.figures:
         caption_width = fredoka.getbbox(placement.caption)[2]
         anchor_x, anchor = caption_anchor(placement)
-        left = anchor_x - caption_width if anchor == "end" else anchor_x - caption_width / 2
-        right = anchor_x if anchor == "end" else anchor_x + caption_width / 2
+        assert anchor == "middle"
+        assert anchor_x == placement.rect.x_mm + placement.rect.width_mm / 2
+        assert f'x="{anchor_x:g}"' in poster.svg
+        left = anchor_x - caption_width / 2
+        right = anchor_x + caption_width / 2
         assert 0 <= left <= right <= poster.geometry.size.width_mm
     title_bounds = ImageFont.truetype(
         str(files("friendship_dance_puzzle").joinpath("data", "fonts", "Fredoka-Variable.ttf")),
@@ -649,3 +652,12 @@ def test_poster_content_and_fixture_pdf() -> None:
     with Image.open(BytesIO(preview)) as image:
         assert image.size == (8500, 14580)
         assert image.mode == "1"
+        for placement in poster.geometry.figures:
+            centre = placement.rect.x_mm + placement.rect.width_mm / 2
+            left = round((centre - 130) * 10)
+            top = round((placement.rect.bottom_mm + 10) * 10)
+            crop = image.crop((left, top, left + 2600, top + 400))
+            bounds = crop.point(lambda value: 255 if value == 0 else 0).getbbox()
+            assert bounds is not None
+            ink_centre = (left + (bounds[0] + bounds[2]) / 2) / 10
+            assert abs(ink_centre - centre) <= 1
