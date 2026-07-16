@@ -127,6 +127,14 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
         pdf_path.read_bytes()
     ).hexdigest()
 
+    wrong_fit_path = tmp_path / "wrong-fit.csv"
+    original_wrong_fit = wrong_fit_path.read_text()
+    wrong_fit_path.write_text(original_wrong_fit.replace(",true,", ",false,", 1))
+    package_result = verify_package(tmp_path)
+    assert not package_result.ok
+    assert any("wrong-fit CSV" in error for error in package_result.errors)
+    wrong_fit_path.write_text(original_wrong_fit)
+
     pdf_path.write_bytes(first[: len(first) // 2])
     package_result = verify_package(tmp_path)
     assert not package_result.ok

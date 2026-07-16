@@ -30,16 +30,17 @@ from friendship_dance_puzzle.content_validation import validate_content
 from friendship_dance_puzzle.geometry import generate_geometry, reverse_edge
 from friendship_dance_puzzle.geometry import piece_bounds
 from friendship_dance_puzzle.geometry import (
-    MIN_CONTIGUOUS_OVERLAP_MM,
-    NORMAL_MISMATCH_MM,
+    NONMATE_CONTIGUOUS_MISMATCH_MIN_MM,
+    NONMATE_NORMAL_MISMATCH_MIN_MM,
+    NONMATE_RMS_MIN_MM,
 )
 from friendship_dance_puzzle.geometry_validation import (
-    conservative_wrong_fit_measurements,
+    conservative_nonmate_measurements,
+    nonmate_safety_passes,
+    nonmate_safety_rejection_reasons,
     sample_edge,
     validate_geometry,
-    wrong_fit_passes,
     wrong_fit_report,
-    wrong_fit_rejection_reasons,
 )
 from friendship_dance_puzzle.dimensions import (
     PIECE_AREA_HEIGHT_MM,
@@ -503,31 +504,31 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
         for other_id, result in row.items():
             if edge_id == other_id or not result.compatible:
                 continue
-            assert result.both_traversals_pass == wrong_fit_passes(
-                result.rms_mm,
-                result.max_distance_mm,
-                result.contiguous_overlap_mm,
-                result.normal_mismatch_mm,
+            assert result.safe_wrong_fit == nonmate_safety_passes(
+                result.rms_mismatch_mm,
+                result.contiguous_mismatch_over_6mm_length,
             )
-            assert result.rejection_reasons == wrong_fit_rejection_reasons(
-                result.rms_mm,
-                result.max_distance_mm,
-                result.contiguous_overlap_mm,
-                result.normal_mismatch_mm,
+            assert result.rejection_reasons == nonmate_safety_rejection_reasons(
+                result.rms_mismatch_mm,
+                result.contiguous_mismatch_over_6mm_length,
             )
 
-    conservative = conservative_wrong_fit_measurements(
-        (0.01, 0.5, 30.0, 1.0),
-        (0.01, 0.5, 10.0, 1.0),
+    conservative = conservative_nonmate_measurements(
+        (3.1, 10.0, 30.0, 7.0),
+        (3.2, 10.0, 10.0, 7.0),
     )
     assert conservative[2] == 10.0
-    assert not wrong_fit_passes(*conservative)
-    assert wrong_fit_rejection_reasons(*conservative) == (
-        "contiguous_overlap_mm_below_threshold",
+    assert not nonmate_safety_passes(conservative[0], conservative[2])
+    assert nonmate_safety_rejection_reasons(conservative[0], conservative[2]) == (
+        "contiguous_mismatch_over_6mm_length_below_15mm",
     )
+    assert not nonmate_safety_passes(0.17, 0.62)
+    assert nonmate_safety_passes(3.0, 15.0)
+    assert not nonmate_safety_passes(2.999999, 15.0)
+    assert not nonmate_safety_passes(3.0, 14.999999)
 
 
-@pytest.mark.parametrize("seed", [f"stress-{index}" for index in range(8)])
+@pytest.mark.parametrize("seed", [f"stress-{index}" for index in range(20)])
 def test_geometry_seed_stress_is_valid_and_rejects_all_nonmates(seed: str) -> None:
     geometry = generate_geometry(seed)
 
@@ -574,13 +575,14 @@ def test_poster_content_and_fixture_pdf() -> None:
     assert len(review.wrong_fit_csv.splitlines()) == 50
     geometry_report = json.loads(review.geometry_report)
     assert (
-        geometry_report["wrong_fit"]["minimum_contiguous_overlap_mm"]
-        == MIN_CONTIGUOUS_OVERLAP_MM
+        geometry_report["wrong_fit"]["minimum_contiguous_mismatch_over_6mm_length"]
+        == NONMATE_CONTIGUOUS_MISMATCH_MIN_MM
     )
     assert (
-        geometry_report["wrong_fit"]["maximum_normal_mismatch_threshold_mm"]
-        == NORMAL_MISMATCH_MM
+        geometry_report["wrong_fit"]["normal_mismatch_threshold_mm"]
+        == NONMATE_NORMAL_MISMATCH_MIN_MM
     )
+    assert geometry_report["wrong_fit"]["minimum_rms_mismatch_mm"] == NONMATE_RMS_MIN_MM
     pdf = build_pdf(review, poster)
     result = verify_pdf(pdf)
     assert result.ok, result.errors

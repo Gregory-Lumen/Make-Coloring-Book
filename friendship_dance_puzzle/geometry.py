@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping
 
 from .dimensions import SCENE_HEIGHT_MM, SCENE_WIDTH_MM
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 GEOMETRY_SCHEMA_VERSION = SCHEMA_VERSION
 COLUMNS, ROWS = 6, 5
 GRID_ORIGIN_MM = (0.0, 0.0)
@@ -16,9 +16,10 @@ CELL_WIDTH_MM = SCENE_WIDTH_MM / COLUMNS
 CELL_HEIGHT_MM = SCENE_HEIGHT_MM / ROWS
 SAMPLE_STEP_MM = 0.5
 TAU_MM = 1.5
-NORMAL_MISMATCH_MM = 6.0
-MIN_CONTIGUOUS_OVERLAP_MM = 15.0
-FROZEN_RMS_THRESHOLD_MM = 0.05
+NONMATE_RMS_MIN_MM = 3.0
+NONMATE_NORMAL_MISMATCH_MIN_MM = 6.0
+NONMATE_CONTIGUOUS_MISMATCH_MIN_MM = 15.0
+CONNECTOR_CANDIDATE_POOL_SIZE = 32
 def _q(value: float) -> float:
     return round(float(value) * 100.0) / 100.0
 def _u(seed: str | int, edge: str, candidate: int, parameter: str) -> float:
@@ -90,6 +91,12 @@ class ConnectorParameters:
     bulb_width_mm: float
     bulb_radius_mm: float
     asymmetry_mm: float
+    candidate_id: int = 0
+    center_offset_mm: float = 0.0
+    left_lobe_width_mm: float = 0.0
+    right_lobe_width_mm: float = 0.0
+    left_shoulder_mm: float = 0.0
+    right_shoulder_mm: float = 0.0
     def as_dict(self) -> dict[str, Any]:
         return {
             "polarity": self.polarity, "shape_code": self.shape_code,
@@ -97,6 +104,12 @@ class ConnectorParameters:
             "bulb_width_mm": _q(self.bulb_width_mm),
             "bulb_radius_mm": _q(self.bulb_radius_mm),
             "asymmetry_mm": _q(self.asymmetry_mm),
+            "candidate_id": self.candidate_id,
+            "center_offset_mm": _q(self.center_offset_mm),
+            "left_lobe_width_mm": _q(self.left_lobe_width_mm),
+            "right_lobe_width_mm": _q(self.right_lobe_width_mm),
+            "left_shoulder_mm": _q(self.left_shoulder_mm),
+            "right_shoulder_mm": _q(self.right_shoulder_mm),
         }
 @dataclass(frozen=True)
 class EdgeRecord:
@@ -182,88 +195,63 @@ class PuzzleGeometry:
             "pieces": [piece.as_dict() for piece in self.pieces],
             "edges": [edge.as_dict() for edge in self.edges],
         }
-_SHAPES = ("amber", "cobalt", "coral", "jade", "lilac", "saffron", "teal", "violet")
-def _connector(seed: str | int, edge_id: str, orientation: str,
-               start: Point, end: Point) -> tuple[tuple[CubicSegment, ...], ConnectorParameters]:
-    candidate = 0
-    shape_index = int(_u(seed, edge_id, candidate, "shape") * len(_SHAPES))
+_SHAPES = ("round", "broad", "pinched", "teardrop", "left-heavy", "right-heavy", "wave", "squared")
+
+
+class GeometrySelectionError(ValueError):
+    """Raised when the deterministic codebook cannot meet printed safety targets."""
+
+
+def _connector(
+    seed: str | int,
+    edge_id: str,
+    orientation: str,
+    start: Point,
+    end: Point,
+    candidate: int,
+) -> tuple[tuple[CubicSegment, ...], ConnectorParameters]:
+    shape_index = candidate % len(_SHAPES)
     shape = _SHAPES[shape_index]
     polarity = 1 if _u(seed, edge_id, candidate, "polarity") >= 0.5 else -1
     neck = _q(18.0 + 4.0 * _u(seed, edge_id, candidate, "neck_width"))
-    depth = _q(10.0 + 4.0 * _u(seed, edge_id, candidate, "depth"))
+    depth = _q(12.0 + 2.0 * _u(seed, edge_id, candidate, "depth"))
     bulb = _q(35.0 + 7.0 * _u(seed, edge_id, candidate, "bulb_width"))
     radius = _q(6.0 + 4.0 * _u(seed, edge_id, candidate, "bulb_radius"))
-    asym = _q(-3.0 + 6.0 * _u(seed, edge_id, candidate, "asymmetry"))
+    asym = _q(-8.0 + 16.0 * _u(seed, edge_id, candidate, "asymmetry"))
+    left_lobe = _q(18.0 + 12.0 * _u(seed, edge_id, candidate, "left_lobe"))
+    right_lobe = _q(18.0 + 12.0 * _u(seed, edge_id, candidate, "right_lobe"))
+    left_shoulder = _q(6.0 + 8.0 * _u(seed, edge_id, candidate, "left_shoulder"))
+    right_shoulder = _q(6.0 + 8.0 * _u(seed, edge_id, candidate, "right_shoulder"))
     params = ConnectorParameters(
-        polarity, f"{shape}-{candidate}", neck, depth, bulb, radius, asym
+        polarity, f"{shape}-{candidate}", neck, depth, bulb, radius, asym,
+        candidate, asym, left_lobe, right_lobe, left_shoulder, right_shoulder,
     )
     length = end.x - start.x if orientation == "H" else end.y - start.y
-    center = length / 2.0 + asym
-    left_bulb = center - bulb / 2.0
-    right_bulb = center + bulb / 2.0
-    approach = radius / 3.0
-    shape_bias = (shape_index - (len(_SHAPES) - 1) / 2) / 35.0
-    xs = (
-        0.0,
-        left_bulb - approach,
-        left_bulb,
-        center - neck / 2.0,
-        center,
-        center + neck / 2.0,
-        right_bulb,
-        right_bulb + approach,
-        length,
-    )
-    ys = (
-        0.0,
-        polarity * depth * 0.06,
-        polarity * depth * 0.32,
-        polarity * depth * (0.70 + shape_bias),
-        polarity * depth,
-        polarity * depth * (0.72 - shape_bias),
-        polarity * depth * 0.36,
-        polarity * depth * 0.08,
-        0.0,
-    )
+    code = candidate & 0b11111
+    fractions = (0.0, 0.10, 0.30, 0.50, 0.70, 0.90, 1.0)
+    xs = tuple(_q(length * fraction) for fraction in fractions)
+    low = 0.5 + (shape_index % 2) * 0.5
+    high = depth
+    amplitudes = [0.0]
+    for bit in range(5):
+        amplitudes.append(high if code & (1 << bit) else low)
+    amplitudes.append(0.0)
+    ys = tuple(_q(polarity * amplitude) for amplitude in amplitudes)
     points: list[Point] = []
     for distance, offset in zip(xs, ys):
         if orientation == "H":
             points.append(Point(_q(start.x + distance), _q(start.y + offset)))
         else:
             points.append(Point(_q(start.x + offset), _q(start.y + distance)))
-    derivatives: list[tuple[float, float]] = []
-    for index, point in enumerate(points):
-        if index == 0:
-            derivative = ((points[1].x - point.x, 0.0) if orientation == "H"
-                          else (0.0, points[1].y - point.y))
-        elif index == len(points) - 1:
-            derivative = ((point.x - points[index - 1].x, 0.0) if orientation == "H"
-                          else (0.0, point.y - points[index - 1].y))
-        else:
-            derivative = ((points[index + 1].x - points[index - 1].x) / 2,
-                          (points[index + 1].y - points[index - 1].y) / 2)
-        derivatives.append(derivative)
     segments: list[CubicSegment] = []
     for index in range(len(points) - 1):
         first, last = points[index], points[index + 1]
-        control_one = Point(
-            _q(first.x + derivatives[index][0] / 3),
-            _q(first.y + derivatives[index][1] / 3),
-        )
-        control_two = Point(
-            _q(last.x - derivatives[index + 1][0] / 3),
-            _q(last.y - derivatives[index + 1][1] / 3),
-        )
-        low_x, high_x = sorted((first.x, last.x))
-        low_y, high_y = sorted((first.y, last.y))
-        control_one = Point(
-            _q(min(high_x, max(low_x, control_one.x))),
-            _q(min(high_y, max(low_y, control_one.y))),
-        )
-        control_two = Point(
-            _q(min(high_x, max(low_x, control_two.x))),
-            _q(min(high_y, max(low_y, control_two.y))),
-        )
+        if orientation == "H":
+            control_one = Point(_q(first.x + (last.x - first.x) / 3), first.y)
+            control_two = Point(_q(last.x - (last.x - first.x) / 3), last.y)
+        else:
+            control_one = Point(first.x, _q(first.y + (last.y - first.y) / 3))
+            control_two = Point(last.x, _q(last.y - (last.y - first.y) / 3))
         segments.append(CubicSegment(first, control_one, control_two, last))
     return tuple(segments), params
 def _straight(start: Point, end: Point) -> tuple[CubicSegment, ...]:
@@ -279,6 +267,60 @@ def reverse_edge(edge: EdgeRecord, *, edge_id: str | None = None) -> EdgeRecord:
                       edge.interior, edge.parameters)
 def _point(data: Mapping[str, Any]) -> Point:
     return Point(float(data["x"]), float(data["y"]))
+
+
+def _code_distance(left: int, right: int) -> int:
+    return (left ^ right).bit_count()
+
+
+def _select_codebook(seed: str, orientation: str, count: int) -> tuple[int, ...]:
+    """Greedily choose a deterministic maximin binary connector codebook."""
+    candidates = tuple(range(CONNECTOR_CANDIDATE_POOL_SIZE))
+    if count > len(candidates):
+        raise GeometrySelectionError(
+            f"{orientation} requires {count} profiles but pool has {len(candidates)}"
+        )
+
+    def tie_break(candidate: int) -> bytes:
+        return hashlib.sha256(
+            f"{SCHEMA_VERSION}|connector-codebook-v1|{seed}|{orientation}|{candidate}".encode()
+        ).digest()
+
+    selected = [min(candidates, key=tie_break)]
+    while len(selected) < count:
+        remaining = (candidate for candidate in candidates if candidate not in selected)
+        selected.append(
+            max(
+                remaining,
+                key=lambda candidate: (
+                    min(_code_distance(candidate, existing) for existing in selected),
+                    sum(_code_distance(candidate, existing) for existing in selected),
+                    tie_break(candidate),
+                ),
+            )
+        )
+    return tuple(selected)
+
+
+def _require_safe_codebook(geometry: PuzzleGeometry) -> None:
+    """Fail loudly when generated compatible nonmates violate printed safety."""
+    from .geometry_validation import wrong_fit_report
+
+    report = wrong_fit_report(geometry)
+    if not report.unsafe_nonmates:
+        return
+    nearest = min(
+        report.unsafe_nonmates,
+        key=lambda result: (result.rms_mismatch_mm, result.edge_a, result.edge_b),
+    )
+    raise GeometrySelectionError(
+        "connector codebook cannot satisfy nonmate safety: "
+        f"{nearest.edge_a} vs {nearest.edge_b}; "
+        f"rms={nearest.rms_mismatch_mm:.3f}mm "
+        f"normal-run={nearest.contiguous_mismatch_over_6mm_length:.3f}mm"
+    )
+
+
 def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
     """Generate the canonical 6 by 5 landscape geometry."""
     seed_text = str(seed)
@@ -291,6 +333,10 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
         for row in range(ROWS) for column in range(COLUMNS)
     )
     edges: list[EdgeRecord] = []
+    h_ids = tuple(f"H:{row}:{column}" for row in range(1, ROWS) for column in range(COLUMNS))
+    v_ids = tuple(f"V:{row}:{column}" for row in range(ROWS) for column in range(1, COLUMNS))
+    h_codes = dict(zip(h_ids, _select_codebook(seed_text, "H", len(h_ids))))
+    v_codes = dict(zip(v_ids, _select_codebook(seed_text, "V", len(v_ids))))
     for row in range(ROWS + 1):
         for column in range(COLUMNS):
             start = Point(_q(ox + column * CELL_WIDTH_MM), _q(oy + row * CELL_HEIGHT_MM))
@@ -299,7 +345,7 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
             a = f"P:{row - 1}:{column}" if interior else None
             b = f"P:{row}:{column}" if interior else None
             edge_id = f"H:{row}:{column}"
-            segments, params = (_connector(seed_text, edge_id, "H", start, end)
+            segments, params = (_connector(seed_text, edge_id, "H", start, end, h_codes[edge_id])
                                 if interior else (_straight(start, end), None))
             edges.append(EdgeRecord(edge_id, "H", start, end, segments, a, b, interior, params))
     for row in range(ROWS):
@@ -310,12 +356,14 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
             a = f"P:{row}:{column - 1}" if interior else None
             b = f"P:{row}:{column}" if interior else None
             edge_id = f"V:{row}:{column}"
-            segments, params = (_connector(seed_text, edge_id, "V", start, end)
+            segments, params = (_connector(seed_text, edge_id, "V", start, end, v_codes[edge_id])
                                 if interior else (_straight(start, end), None))
             edges.append(EdgeRecord(edge_id, "V", start, end, segments, a, b, interior, params))
-    return PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, SCENE_WIDTH_MM,
-                          SCENE_HEIGHT_MM, 1.0, Point(*GRID_ORIGIN_MM), CELL_WIDTH_MM,
-                          CELL_HEIGHT_MM, pieces, tuple(edges))
+    geometry = PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, SCENE_WIDTH_MM,
+                             SCENE_HEIGHT_MM, 1.0, Point(*GRID_ORIGIN_MM), CELL_WIDTH_MM,
+                             CELL_HEIGHT_MM, pieces, tuple(edges))
+    _require_safe_codebook(geometry)
+    return geometry
 def coordinate_fixture(seed: str | int = "friendship-dance") -> dict[str, Point]:
     """Return stable top-left coordinates, useful for renderer fixtures."""
     return {piece.piece_id: piece.top_left for piece in generate_geometry(seed).pieces}

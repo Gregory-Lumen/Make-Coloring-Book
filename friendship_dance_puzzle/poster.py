@@ -447,6 +447,19 @@ def _foreground_bounds(asset: OccurrenceAsset) -> tuple[int, int, int, int]:
     return bounds
 
 
+def foreground_png(data: bytes) -> bytes:
+    """Crop a normalized figure to its measured ink envelope for every renderer."""
+    with Image.open(BytesIO(data)) as source:
+        image = source.convert("1")
+        bounds = image.point(lambda value: 255 if value == 0 else 0).getbbox()
+        if bounds is None:
+            raise ValueError("figure has no foreground")
+        cropped = image.crop(bounds)
+    output = BytesIO()
+    cropped.save(output, format="PNG", optimize=False, compress_level=9)
+    return output.getvalue()
+
+
 def _load_motif_assets() -> tuple[MotifAsset, ...]:
     repository = Path(__file__).resolve().parents[1]
     return tuple(
@@ -578,7 +591,7 @@ def _svg(
     for placement in geometry.figures:
         asset = asset_by_occurrence[placement.occurrence]
         rect = placement.rect
-        encoded = b64encode(asset.data).decode("ascii")
+        encoded = b64encode(foreground_png(asset.data)).decode("ascii")
         parts.append(f'<image x="{rect.x_mm:g}" y="{rect.y_mm:g}" width="{rect.width_mm:g}" '
                      f'height="{rect.height_mm:g}" preserveAspectRatio="xMidYMid meet" '
                      f'href="data:image/png;base64,{encoded}"/>')
@@ -733,16 +746,12 @@ def render_preview_png(poster: PosterComposition, destination: str | Path | None
     assets = {asset.occurrence: asset for asset in poster.assets}
     for placement in poster.geometry.figures:
         asset = assets[placement.occurrence]
-        with Image.open(BytesIO(asset.data)) as source:
-            figure_source = source.convert("1")
+        with Image.open(BytesIO(foreground_png(asset.data))) as source:
             figure_size = (
                 max(1, round(placement.width_mm * scale_x)),
                 max(1, round(placement.height_mm * scale_y)),
             )
-            bounds = figure_source.point(lambda value: 255 if value == 0 else 0).getbbox()
-            if bounds is None:
-                raise ValueError(f"occurrence {asset.occurrence} has no foreground")
-            figure = figure_source.crop(bounds).resize(figure_size, Image.Resampling.NEAREST)
+            figure = source.convert("1").resize(figure_size, Image.Resampling.NEAREST)
         x = round(placement.x_mm * scale_x)
         y = round(placement.y_mm * scale_y)
         image.paste(figure, (x, y))

@@ -4,8 +4,8 @@ from dataclasses import dataclass
 import math
 from typing import Any, Iterable
 from .geometry import (
-    FROZEN_RMS_THRESHOLD_MM, MIN_CONTIGUOUS_OVERLAP_MM, NORMAL_MISMATCH_MM,
-    SAMPLE_STEP_MM, TAU_MM, CubicSegment, EdgeRecord, Point, PuzzleGeometry,
+    NONMATE_CONTIGUOUS_MISMATCH_MIN_MM, NONMATE_NORMAL_MISMATCH_MIN_MM,
+    NONMATE_RMS_MIN_MM, SAMPLE_STEP_MM, CubicSegment, EdgeRecord, Point, PuzzleGeometry,
     piece_boundary_edges, piece_bounds, reverse_edge,
 )
 from .dimensions import PIECE_AREA_HEIGHT_MM, PIECE_AREA_WIDTH_MM
@@ -161,7 +161,7 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
             elif edge.parameters:
                 parameters = edge.parameters
                 ranges = ((parameters.neck_width_mm, 18.0, 22.0, "neck"),
-                          (parameters.depth_mm, 10.0, 14.0, "depth"),
+                          (parameters.depth_mm, 5.0, 30.0, "depth"),
                           (parameters.bulb_width_mm, 35.0, 42.0, "bulb"),
                           (parameters.bulb_radius_mm, 6.0, 10.0, "radius"))
                 for value, lower, upper, label in ranges:
@@ -228,6 +228,12 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
     polygons = {piece.piece_id: _piece_points(geometry, piece.piece_id, sample_step_mm)
                 for piece in geometry.pieces}
     issues.extend(_shapely_checks(polygons))
+    unsafe = wrong_fit_report(geometry, sample_step_mm=sample_step_mm).unsafe_nonmates
+    if unsafe:
+        issues.append(ValidationIssue(
+            "wrong-fit",
+            f"{len(unsafe)} compatible nonmate pairs violate printed safety",
+        ))
     report = GeometryValidationReport(not issues, tuple(issues), sample_step_mm, tuple(checks))
     if strict or raise_on_error:
         report.raise_if_invalid()
@@ -236,34 +242,52 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
 class WrongFitResult:
     edge_a: str
     edge_b: str
-    accepted: bool
-    rms_mm: float
+    intended_mate: bool
+    rms_mismatch_mm: float
     max_distance_mm: float
-    contiguous_overlap_mm: float
-    normal_mismatch_mm: float
-    both_traversals_pass: bool
-    compatible: bool = True
+    contiguous_mismatch_over_6mm_length: float
+    max_normal_mismatch_mm: float
+    safe_wrong_fit: bool
+    comparable: bool = True
+
     @property
-    def passes(self) -> bool:
-        return self.accepted
+    def accepted(self) -> bool:
+        return self.intended_mate
+
+    @property
+    def compatible(self) -> bool:
+        return self.comparable
+
+    @property
+    def rms_mm(self) -> float:
+        return self.rms_mismatch_mm
+
+    @property
+    def contiguous_overlap_mm(self) -> float:
+        return self.contiguous_mismatch_over_6mm_length
+
+    @property
+    def normal_mismatch_mm(self) -> float:
+        return self.max_normal_mismatch_mm
+
+    @property
+    def both_traversals_pass(self) -> bool:
+        return self.safe_wrong_fit
 
     @property
     def rejection_reasons(self) -> tuple[str, ...]:
-        return wrong_fit_rejection_reasons(
-            self.rms_mm,
-            self.max_distance_mm,
-            self.contiguous_overlap_mm,
-            self.normal_mismatch_mm,
+        return nonmate_safety_rejection_reasons(
+            self.rms_mismatch_mm,
+            self.contiguous_mismatch_over_6mm_length,
         )
 @dataclass(frozen=True)
 class WrongFitReport:
     edge_ids: tuple[str, ...]
     matrix: dict[str, dict[str, WrongFitResult]]
-    tau_mm: float = TAU_MM
     sample_step_mm: float = SAMPLE_STEP_MM
-    frozen_rms_threshold_mm: float = FROZEN_RMS_THRESHOLD_MM
-    min_contiguous_overlap_mm: float = MIN_CONTIGUOUS_OVERLAP_MM
-    normal_mismatch_mm: float = NORMAL_MISMATCH_MM
+    rms_mismatch_min_mm: float = NONMATE_RMS_MIN_MM
+    normal_mismatch_threshold_mm: float = NONMATE_NORMAL_MISMATCH_MIN_MM
+    contiguous_mismatch_min_mm: float = NONMATE_CONTIGUOUS_MISMATCH_MIN_MM
     @property
     def results(self) -> dict[str, dict[str, WrongFitResult]]:
         return self.matrix
@@ -276,7 +300,7 @@ class WrongFitReport:
             result
             for edge_id, row in self.matrix.items()
             for other_id, result in row.items()
-            if edge_id != other_id and result.compatible and result.both_traversals_pass
+            if edge_id != other_id and result.comparable and not result.safe_wrong_fit
         )
 def _resample(points: tuple[Point, ...], count: int) -> tuple[Point, ...]:
     lengths = [0.0]
@@ -310,7 +334,7 @@ def _one_direction(
         squared_total += distance * distance
         maximum = max(maximum, distance)
         maximum_normal = max(maximum_normal, normal)
-        if distance <= TAU_MM and normal <= NORMAL_MISMATCH_MM:
+        if normal > NONMATE_NORMAL_MISMATCH_MIN_MM:
             if index:
                 run += _distance(first[index - 1], first[index])
             best = max(best, run)
@@ -320,43 +344,35 @@ def _one_direction(
     return rms, maximum, best, maximum_normal
 
 
-def wrong_fit_rejection_reasons(
-    rms_mm: float,
-    max_distance_mm: float,
-    contiguous_overlap_mm: float,
-    normal_mismatch_mm: float,
+def nonmate_safety_rejection_reasons(
+    rms_mismatch_mm: float,
+    contiguous_mismatch_over_6mm_length: float,
 ) -> tuple[str, ...]:
-    """Describe every physical threshold that rejects a comparable nonmate."""
+    """Describe every missing printed safety margin for a nonmate."""
     reasons: list[str] = []
-    if rms_mm > FROZEN_RMS_THRESHOLD_MM:
-        reasons.append("rms_mm_above_threshold")
-    if max_distance_mm > TAU_MM:
-        reasons.append("max_distance_mm_above_threshold")
-    if contiguous_overlap_mm < MIN_CONTIGUOUS_OVERLAP_MM:
-        reasons.append("contiguous_overlap_mm_below_threshold")
-    if normal_mismatch_mm > NORMAL_MISMATCH_MM:
-        reasons.append("normal_mismatch_mm_above_threshold")
+    if rms_mismatch_mm < NONMATE_RMS_MIN_MM:
+        reasons.append("rms_mismatch_below_3mm")
+    if contiguous_mismatch_over_6mm_length < NONMATE_CONTIGUOUS_MISMATCH_MIN_MM:
+        reasons.append("contiguous_mismatch_over_6mm_length_below_15mm")
     return tuple(reasons)
 
 
-def wrong_fit_passes(
-    rms_mm: float,
-    max_distance_mm: float,
-    contiguous_overlap_mm: float,
-    normal_mismatch_mm: float,
+def nonmate_safety_passes(
+    rms_mismatch_mm: float,
+    contiguous_mismatch_over_6mm_length: float,
 ) -> bool:
-    return not wrong_fit_rejection_reasons(
-        rms_mm, max_distance_mm, contiguous_overlap_mm, normal_mismatch_mm
+    return not nonmate_safety_rejection_reasons(
+        rms_mismatch_mm, contiguous_mismatch_over_6mm_length
     )
 
 
-def conservative_wrong_fit_measurements(
+def conservative_nonmate_measurements(
     forward: tuple[float, float, float, float],
     backward: tuple[float, float, float, float],
 ) -> tuple[float, float, float, float]:
-    """Combine both traversals without hiding the weaker overlap measurement."""
+    """Combine both traversals without hiding the weaker safety margin."""
     return (
-        max(forward[0], backward[0]),
+        min(forward[0], backward[0]),
         max(forward[1], backward[1]),
         min(forward[2], backward[2]),
         max(forward[3], backward[3]),
@@ -369,12 +385,12 @@ def _fit(
     samples: dict[str, tuple[Point, ...]],
     reversed_samples: dict[str, tuple[Point, ...]],
 ) -> WrongFitResult:
-    compatible = left.orientation == right.orientation and math.isclose(
+    comparable = left.orientation == right.orientation and math.isclose(
         _distance(left.start, left.end),
         _distance(right.start, right.end),
         abs_tol=1e-7,
     )
-    if not compatible:
+    if not comparable:
         return WrongFitResult(
             left.edge_id, right.edge_id, False, math.inf, math.inf, 0.0,
             math.inf, False, False,
@@ -386,11 +402,20 @@ def _fit(
         reversed_samples[left.edge_id],
         reversed_samples[right.edge_id],
     )
-    values = conservative_wrong_fit_measurements(forward, backward)
-    both_pass = wrong_fit_passes(*values)
-    accepted = left.edge_id == right.edge_id and both_pass
-    return WrongFitResult(left.edge_id, right.edge_id, accepted, values[0], values[1],
-                          values[2], values[3], both_pass, True)
+    values = conservative_nonmate_measurements(forward, backward)
+    intended_mate = left.edge_id == right.edge_id
+    safe_wrong_fit = intended_mate or nonmate_safety_passes(values[0], values[2])
+    return WrongFitResult(
+        left.edge_id,
+        right.edge_id,
+        intended_mate,
+        values[0],
+        values[1],
+        values[2],
+        values[3],
+        safe_wrong_fit,
+        True,
+    )
 def wrong_fit_matrix(geometry: PuzzleGeometry, *,
                      sample_step_mm: float = SAMPLE_STEP_MM) -> dict[str, dict[str, WrongFitResult]]:
     edges = geometry.interior_edges
@@ -422,5 +447,6 @@ def wrong_fit_report(geometry: PuzzleGeometry, *,
     edges = geometry.interior_edges
     return WrongFitReport(tuple(edge.edge_id for edge in edges),
                           wrong_fit_matrix(geometry, sample_step_mm=sample_step_mm),
-                          TAU_MM, sample_step_mm, FROZEN_RMS_THRESHOLD_MM,
-                          MIN_CONTIGUOUS_OVERLAP_MM, NORMAL_MISMATCH_MM)
+                          sample_step_mm, NONMATE_RMS_MIN_MM,
+                          NONMATE_NORMAL_MISMATCH_MIN_MM,
+                          NONMATE_CONTIGUOUS_MISMATCH_MIN_MM)

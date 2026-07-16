@@ -121,11 +121,11 @@ def _wrong_fit_csv(geometry: Any) -> tuple[str, dict[str, Any]]:
         "edge_id",
         "orientation",
         "nearest_nonmate_edge_id",
-        "rms_mm",
-        "max_distance_mm",
-        "contiguous_overlap_mm",
-        "normal_mismatch_mm",
-        "both_traversals_pass",
+        "rms_mismatch_mm",
+        "contiguous_mismatch_over_6mm_length",
+        "rms_margin_mm",
+        "contiguous_mismatch_over_6mm_length_margin_mm",
+        "safe_wrong_fit",
         "rejection_reasons",
     )
     writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
@@ -135,7 +135,7 @@ def _wrong_fit_csv(geometry: Any) -> tuple[str, dict[str, Any]]:
         alternatives = [
             result
             for other_id, result in report.matrix[edge_id].items()
-            if other_id != edge_id and result.compatible
+            if other_id != edge_id and result.comparable
         ]
         if not alternatives:
             raise ValueError(
@@ -144,8 +144,12 @@ def _wrong_fit_csv(geometry: Any) -> tuple[str, dict[str, Any]]:
         nearest = min(
             alternatives,
             key=lambda result: (
-                result.rms_mm,
-                result.max_distance_mm,
+                min(
+                    result.rms_mismatch_mm - report.rms_mismatch_min_mm,
+                    result.contiguous_mismatch_over_6mm_length
+                    - report.contiguous_mismatch_min_mm,
+                ),
+                result.rms_mismatch_mm,
                 result.edge_b,
             ),
         )
@@ -154,20 +158,25 @@ def _wrong_fit_csv(geometry: Any) -> tuple[str, dict[str, Any]]:
                 "edge_id": edge_id,
                 "orientation": edges[edge_id].orientation,
                 "nearest_nonmate_edge_id": nearest.edge_b,
-                "rms_mm": f"{nearest.rms_mm:.6f}",
-                "max_distance_mm": f"{nearest.max_distance_mm:.6f}",
-                "contiguous_overlap_mm": f"{nearest.contiguous_overlap_mm:.6f}",
-                "normal_mismatch_mm": f"{nearest.normal_mismatch_mm:.6f}",
-                "both_traversals_pass": str(nearest.both_traversals_pass).lower(),
+                "rms_mismatch_mm": f"{nearest.rms_mismatch_mm:.6f}",
+                "contiguous_mismatch_over_6mm_length": (
+                    f"{nearest.contiguous_mismatch_over_6mm_length:.6f}"
+                ),
+                "rms_margin_mm": (
+                    f"{nearest.rms_mismatch_mm - report.rms_mismatch_min_mm:.6f}"
+                ),
+                "contiguous_mismatch_over_6mm_length_margin_mm": (
+                    f"{nearest.contiguous_mismatch_over_6mm_length - report.contiguous_mismatch_min_mm:.6f}"
+                ),
+                "safe_wrong_fit": str(nearest.safe_wrong_fit).lower(),
                 "rejection_reasons": "|".join(nearest.rejection_reasons),
             }
         )
     summary = {
-        "tau_mm": report.tau_mm,
         "sample_step_mm": report.sample_step_mm,
-        "minimum_contiguous_overlap_mm": report.min_contiguous_overlap_mm,
-        "maximum_normal_mismatch_threshold_mm": report.normal_mismatch_mm,
-        "frozen_rms_threshold_mm": report.frozen_rms_threshold_mm,
+        "minimum_rms_mismatch_mm": report.rms_mismatch_min_mm,
+        "normal_mismatch_threshold_mm": report.normal_mismatch_threshold_mm,
+        "minimum_contiguous_mismatch_over_6mm_length": report.contiguous_mismatch_min_mm,
         "unsafe_nonmate_count": len(report.unsafe_nonmates),
     }
     return output.getvalue(), summary
@@ -188,7 +197,7 @@ def build_review_reports(
     invalid = [row["piece_id"] for row in rows if not row["valid"]]
     wrong_fit_csv, wrong_fit = _wrong_fit_csv(geometry)
     if wrong_fit["unsafe_nonmate_count"]:
-        raise ValueError("geometry has compatible nonmate edges below frozen thresholds")
+        raise ValueError("geometry has compatible nonmates below printed safety margins")
     if invalid:
         raise ValueError(
             "poster has decoration-only or blank puzzle pieces: " + ", ".join(invalid)

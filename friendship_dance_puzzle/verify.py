@@ -13,7 +13,12 @@ import xml.etree.ElementTree as ET
 from PIL import Image, UnidentifiedImageError
 
 from .artifact_io import canonical_json, sha256_bytes
-from .geometry_validation import wrong_fit_passes, wrong_fit_rejection_reasons
+from .geometry import geometry_from_dict
+from .geometry_validation import (
+    nonmate_safety_passes,
+    nonmate_safety_rejection_reasons,
+    wrong_fit_report,
+)
 from .render_pdf import CALIBRATION_LENGTH_POINTS
 
 
@@ -167,28 +172,61 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
                 f"wrong-fit CSV does not contain {expected_interior_edges} edge rows"
             )
         if rows and set(rows[0]) != {
-                "edge_id", "orientation", "nearest_nonmate_edge_id", "rms_mm",
-                "max_distance_mm", "contiguous_overlap_mm", "normal_mismatch_mm",
-                "both_traversals_pass", "rejection_reasons"}:
+                "edge_id", "orientation", "nearest_nonmate_edge_id",
+                "rms_mismatch_mm", "contiguous_mismatch_over_6mm_length",
+                "rms_margin_mm", "contiguous_mismatch_over_6mm_length_margin_mm",
+                "safe_wrong_fit", "rejection_reasons"}:
             errors.append("wrong-fit CSV has an invalid header")
         for row in rows:
             try:
                 values = (
-                    float(row["rms_mm"]),
-                    float(row["max_distance_mm"]),
-                    float(row["contiguous_overlap_mm"]),
-                    float(row["normal_mismatch_mm"]),
+                    float(row["rms_mismatch_mm"]),
+                    float(row["contiguous_mismatch_over_6mm_length"]),
                 )
-                passes = wrong_fit_passes(*values)
-                reasons = "|".join(wrong_fit_rejection_reasons(*values))
-                if row["both_traversals_pass"] != str(passes).lower():
+                passes = nonmate_safety_passes(*values)
+                reasons = "|".join(nonmate_safety_rejection_reasons(*values))
+                if row["safe_wrong_fit"] != str(passes).lower():
                     errors.append("wrong-fit CSV threshold result does not match displayed metrics")
                 if row["rejection_reasons"] != reasons:
                     errors.append("wrong-fit CSV rejection reasons do not match displayed metrics")
-                if passes:
+                if not passes:
                     errors.append("wrong-fit CSV contains an unsafe compatible nonmate")
             except (KeyError, ValueError):
                 errors.append("wrong-fit CSV contains non-numeric physical metrics")
+        try:
+            geometry = geometry_from_dict(json.loads(_read(root, "geometry.json", errors)))
+            report = wrong_fit_report(geometry)
+            for row in rows:
+                alternatives = [
+                    item
+                    for other_id, item in report.matrix[row["edge_id"]].items()
+                    if other_id != row["edge_id"] and item.comparable
+                ]
+                expected = min(
+                    alternatives,
+                    key=lambda item: (
+                        min(
+                            item.rms_mismatch_mm - report.rms_mismatch_min_mm,
+                            item.contiguous_mismatch_over_6mm_length
+                            - report.contiguous_mismatch_min_mm,
+                        ),
+                        item.rms_mismatch_mm,
+                        item.edge_b,
+                    ),
+                )
+                if (
+                    row["nearest_nonmate_edge_id"] != expected.edge_b
+                    or float(row["rms_mismatch_mm"]) != round(expected.rms_mismatch_mm, 6)
+                    or float(row["contiguous_mismatch_over_6mm_length"])
+                    != round(expected.contiguous_mismatch_over_6mm_length, 6)
+                    or row["safe_wrong_fit"] != str(expected.safe_wrong_fit).lower()
+                ):
+                    errors.append("wrong-fit CSV does not match recomputed geometry safety")
+                    break
+            if report.unsafe_nonmates:
+                errors.append("geometry has unsafe compatible nonmates")
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            errors.append("wrong-fit CSV cannot be recomputed from geometry")
     except (UnicodeError, csv.Error, TypeError, ValueError) as error:
         errors.append(f"wrong-fit CSV is invalid: {error}")
     try:
