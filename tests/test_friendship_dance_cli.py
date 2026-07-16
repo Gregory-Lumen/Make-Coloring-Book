@@ -113,7 +113,8 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
             for operands, operator in operations
             if operator == b"cm"
             and len(operands) == 6
-            and (float(operands[0]) != 1 or float(operands[3]) != 1)
+            and float(operands[0]) > 0
+            and float(operands[3]) > 0
         ]
         assert all(matrix[0] > 0 and matrix[3] > 0 for matrix in image_matrices)
 

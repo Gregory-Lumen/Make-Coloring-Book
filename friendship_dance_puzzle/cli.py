@@ -391,7 +391,7 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
                             ApprovalStage.OCCURRENCES, (
                                 _release(root, "canonical-manifest.json", canonical),
                             ))
-            version, upstream, name = "poster-v1", (
+            version, upstream, name = "poster-v2", (
                 _release(root, "occurrence-manifest.json", occurrence),
             ), "poster-approval.json"
         else:
@@ -404,7 +404,7 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
             poster = _manifest(
                 root, "poster-manifest.json", POSTER_ASSET_COUNT
             )
-            _check_approval(root, "poster-approval.json", poster, "poster-v1",
+            _check_approval(root, "poster-approval.json", poster, "poster-v2",
                             ApprovalStage.POSTER, (
                                 _release(root, "occurrence-manifest.json", occurrence),
                             ))
@@ -518,11 +518,11 @@ def _poster(args: argparse.Namespace) -> int:
     writer(root / "poster.png", render_preview_png(poster))
     files = ("poster.json", "poster.svg", "poster.png")
     manifest = make_asset_manifest(
-        "poster-v1", tuple(AssetRecord(name, AssetRole.POSTER, name,
+        "poster-v2", tuple(AssetRecord(name, AssetRole.POSTER, name,
                                        sha256_bytes((root / name).read_bytes()),
                                        _media_type(name))
                            for name in files),
-        model="poster", api_version="offline", normalizer_version="poster-v1")
+        model="poster", api_version="offline", normalizer_version="poster-v2")
     _write_manifest(root, "poster-manifest.json", manifest, replace=args.refresh)
     publish_stage(root, "poster", "poster-manifest.json", manifest)
     print("Poster ready")
@@ -540,7 +540,7 @@ def _overlay(args: argparse.Namespace) -> int:
     occurrence = _manifest(
         root, "occurrence-manifest.json", OCCURRENCE_COUNT
     )
-    _check_approval(root, "poster-approval.json", poster_manifest, "poster-v1",
+    _check_approval(root, "poster-approval.json", poster_manifest, "poster-v2",
                     ApprovalStage.POSTER, (
                         _release(root, "occurrence-manifest.json", occurrence),
                     ))
@@ -642,7 +642,7 @@ def _verify(args: argparse.Namespace) -> int:
     poster = _manifest(
         root, "poster-manifest.json", POSTER_ASSET_COUNT
     )
-    _check_approval(root, "poster-approval.json", poster, "poster-v1",
+    _check_approval(root, "poster-approval.json", poster, "poster-v2",
                     ApprovalStage.POSTER, (
                         _release(root, "occurrence-manifest.json", occurrence),
                     ))

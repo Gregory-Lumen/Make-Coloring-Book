@@ -158,7 +158,11 @@ def _poster(value: Any) -> Image.Image:
         return value.convert("RGB")
     if isinstance(value, (str, os.PathLike, Path)):
         with Image.open(value) as source:
-            return source.convert("RGB")
+            image = source.convert("RGB")
+        if image.width > 4096:
+            height = round(image.height * 1296 / image.width)
+            return image.resize((1296, height), Image.Resampling.LANCZOS)
+        return image
     if isinstance(value, (bytes, bytearray)):
         from io import BytesIO
         with Image.open(BytesIO(value)) as source:
@@ -302,6 +306,10 @@ def make_overlay_review(
     image, records, _ = _fixture(fixture, poster, pieces)
     poster_digest = sha256_bytes(image.tobytes())
     digest = geometry_digest(geometry)
+    effective_scale = min(
+        scale,
+        max(1, 4096 // max(image.width, image.height)),
+    )
     reports = build_review_reports(
         image,
         records,
@@ -309,10 +317,10 @@ def make_overlay_review(
         tuple(semantic_masks),
         poster_digest=poster_digest,
         geometry_digest=digest,
-        heatmap_scale=scale,
+        heatmap_scale=effective_scale,
     )
     review = OverlayReview(image, records, poster_digest, digest,
-                           _render_overlay(image, records, scale),
+                           _render_overlay(image, records, effective_scale),
                            _svg(image, records), reports.heatmap_png,
                            reports.heatmap_json, reports.wrong_fit_csv,
                            reports.geometry_report)

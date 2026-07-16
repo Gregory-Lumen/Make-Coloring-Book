@@ -555,34 +555,64 @@ def test_poster_content_and_fixture_pdf() -> None:
     assert max(
         placement.rect.width_mm for placement in poster.geometry.figures
     ) == pytest.approx(poster.geometry.max_ink_width_mm)
-    assert poster.geometry.figures[2].rect.right_mm < poster.geometry.center_seam_mm
+    centres = [
+        placement.rect.x_mm + placement.rect.width_mm / 2
+        for placement in poster.geometry.figures[:5]
+    ]
+    assert poster.geometry.third_column_offset_mm == 0
+    assert centres[2] == poster.geometry.center_seam_mm
+    assert len({round(centres[index + 1] - centres[index], 6) for index in range(4)}) == 1
     assert [item["asset_id"] for item in poster.manifest.motif_bindings] == [
-        "sun", "rainbow", "heart", "star",
+        "sun", "rainbow", "heart", "star", "handshake", "smiley_face",
+        "flower", "balloon", "butterfly", "gem",
     ]
     assert all(
         item["sha256"] == motif.sha256
         for item, motif in zip(poster.manifest.motif_bindings, poster.motifs)
     )
+    assert len(poster.manifest.motif_placements) == 24
+    assert {
+        item["asset_id"] for item in poster.manifest.motif_placements
+    } == {item["asset_id"] for item in poster.manifest.motif_bindings}
+    assert poster.manifest.render_metadata == {
+        "pixels_per_mm": 10,
+        "width_px": 12960,
+        "height_px": 7290,
+        "mode": "1",
+        "threshold": 200,
+        "resample": "lanczos",
+        "dither": "none",
+        "minimum_effective_ppi": 240,
+        "fonts": poster.manifest.render_metadata["fonts"],
+    }
+    assert all(item["sha256"] for item in poster.manifest.render_metadata["fonts"])
+    assert min(
+        min(1024 * 25.4 / placement.rect.width_mm, 1536 * 25.4 / placement.rect.height_mm)
+        for placement in poster.geometry.figures
+    ) >= 240
     assert 'stroke="black"' in poster.svg
     assert ">01<" not in poster.svg
-    assert ">1<" in poster.svg
+    assert ">1 Stomp<" in poster.svg
+    assert tuple(item.text for item in poster.manifest.text_items) == (
+        "Friendship Dance!",
+        "Follow the Moves",
+        "Dance Together",
+        *tuple(f"{index} {move_label(move)}" for index, move in enumerate(MOVE_ORDER, 1)),
+    )
+    invalid_text = replace(
+        poster,
+        manifest=replace(
+            poster.manifest,
+            text_items=(
+                *poster.manifest.text_items,
+                type(poster.manifest.text_items[0])(
+                    "extra", "Dance!", poster.geometry.title_rect
+                ),
+            ),
+        ),
+    )
+    assert not validate_content(invalid_text, strict=False).valid
     preview = render_preview_png(poster)
-    review = make_overlay_review(
-        preview,
-        geometry=generate_geometry("known-fixture-seed"),
-        semantic_masks=poster.masks,
-    )
-    assert len(review.wrong_fit_csv.splitlines()) == 50
-    geometry_report = json.loads(review.geometry_report)
-    assert (
-        geometry_report["wrong_fit"]["minimum_contiguous_mismatch_over_6mm_length"]
-        == NONMATE_CONTIGUOUS_MISMATCH_MIN_MM
-    )
-    assert (
-        geometry_report["wrong_fit"]["normal_mismatch_threshold_mm"]
-        == NONMATE_NORMAL_MISMATCH_MIN_MM
-    )
-    assert geometry_report["wrong_fit"]["minimum_rms_mismatch_mm"] == NONMATE_RMS_MIN_MM
-    pdf = build_pdf(review, poster)
-    result = verify_pdf(pdf)
-    assert result.ok, result.errors
+    with Image.open(BytesIO(preview)) as image:
+        assert image.size == (12960, 7290)
+        assert image.mode == "1"

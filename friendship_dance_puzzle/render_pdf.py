@@ -192,6 +192,27 @@ def _scene_text(
     canvas.drawString(x, y, text)
 
 
+def _scene_vertical_text(
+    canvas: Any,
+    x_mm: float,
+    y_mm: float,
+    text: str,
+    size_mm: float,
+    rotation: int,
+    origin_x: float,
+    origin_y: float,
+    bounds: tuple[float, float, float, float],
+) -> None:
+    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds)
+    canvas.saveState()
+    canvas.translate(x, y)
+    canvas.rotate(rotation)
+    canvas.setFillColorRGB(0, 0, 0)
+    canvas.setFont(FONT_REGULAR, size_mm * MM)
+    canvas.drawCentredString(0, 0, text)
+    canvas.restoreState()
+
+
 def _draw_poster(
     canvas: Any,
     composition: PosterComposition,
@@ -204,31 +225,21 @@ def _draw_poster(
     point = lambda x, y: _page_point(x, y, origin_x, origin_y, bounds)
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(0.7 * MM)
-    for x_mm in (52.0, composition.geometry.size.width_mm - 52.0):
-        x, y = point(x_mm, 55.0)
-        canvas.circle(x, y, 8 * MM, stroke=1, fill=0)
-    for x1, x2 in ((72.0, 180.0), (1116.0, 1224.0)):
-        canvas.line(*point(x1, 113.0), *point(x2, 113.0))
     _scene_text(
-        canvas, 648.0, 77.0, "Friendship Dance!", 36.0,
+        canvas, 648.0, 77.0, "Friendship Dance!", 54.0,
         origin_x, origin_y, bounds, string_width, bold=True, centered=True,
     )
-    _scene_text(
-        canvas, 648.0, 116.0, "Hooray", 14.0,
-        origin_x, origin_y, bounds, string_width, centered=True,
-    )
-    for _, text, rect in INSTRUCTION_TEXTS:
-        _scene_text(
+    for _, text, rect, rotation in INSTRUCTION_TEXTS:
+        _scene_vertical_text(
             canvas,
             rect.x_mm + rect.width_mm / 2,
-            rect.bottom_mm,
+            rect.y_mm + rect.height_mm / 2,
             text,
-            12.0,
+            18.0,
+            rotation,
             origin_x,
             origin_y,
             bounds,
-            string_width,
-            centered=True,
         )
     assets = {asset.occurrence: asset for asset in composition.assets}
     for placement in composition.geometry.figures:
@@ -258,8 +269,8 @@ def _draw_poster(
             canvas,
             number_rect.x_mm + 19,
             number_rect.bottom_mm,
-            f"{placement.sequence:02d}",
-            11.0,
+            placement.caption,
+            18.0,
             origin_x,
             origin_y,
             bounds,

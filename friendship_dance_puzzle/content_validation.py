@@ -8,8 +8,12 @@ from typing import Any, Iterable, Mapping
 
 from .artifact_io import canonical_json
 from .poster import (
+    MIN_EFFECTIVE_PPI,
     MIN_PATH_CLEARANCE_MM,
     MIN_TEXT_SIZE_MM,
+    POSTER_PIXELS_PER_MM,
+    POSTER_REVIEW_HEIGHT_PX,
+    POSTER_REVIEW_WIDTH_PX,
     POSTER_HEIGHT_MM,
     POSTER_TITLE,
     POSTER_WIDTH_MM,
@@ -18,7 +22,7 @@ from .poster import (
     PosterSize,
     SemanticMask,
 )
-from .spec import MOVE_ORDER, build_spec, validate_spec
+from .spec import MOVE_ORDER, build_spec, move_label, validate_spec
 
 
 @dataclass(frozen=True)
@@ -94,8 +98,6 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
     geometry = poster.geometry
     if manifest.title != POSTER_TITLE:
         errors.append("poster title must be exactly Friendship Dance!")
-    if manifest.printed_label != "Hooray":
-        errors.append("printed labels must use Hooray")
     if abs(manifest.size.aspect_ratio - 16 / 9) > 1e-6:
         errors.append("poster must be a 16:9 landscape composition")
     if manifest.size.width_mm <= manifest.size.height_mm:
@@ -109,10 +111,12 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
         errors.append("figures must use the exact 3x5 row-major layout")
     if tuple(p.move for p in geometry.figures) != tuple(move.value for move in MOVE_ORDER):
         errors.append("figure move order does not match the canonical dance")
-    if abs(geometry.third_column_offset_mm) < 1e-9:
-        errors.append("third dance column must be offset from the center seam")
+    if abs(geometry.third_column_offset_mm) > 1e-9:
+        errors.append("third dance column must not receive a special seam offset")
     if len(geometry.motif_rects) > manifest.secondary_motif_cap:
         errors.append("secondary motif count exceeds its cap")
+    if len(manifest.motif_bindings) < 10 or len(manifest.motif_placements) != len(geometry.motif_rects):
+        errors.append("poster must bind a continuous approved symbol border")
     if len({p.asset_id for p in geometry.figures}) != 15:
         errors.append("figure asset identities must be distinct")
     if len(manifest.occurrence_bindings) != 15:
@@ -122,6 +126,49 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
             errors.append(f"piece-{placement.sequence:02d} is outside the poster")
         if placement.path_clearance_mm < MIN_PATH_CLEARANCE_MM:
             errors.append(f"piece-{placement.sequence:02d} lacks path clearance")
+    centres_x = [placement.rect.x_mm + placement.rect.width_mm / 2 for placement in geometry.figures[:5]]
+    centres_y = [
+        geometry.figures[index].rect.y_mm + geometry.figures[index].rect.height_mm / 2
+        for index in (0, 5, 10)
+    ]
+    if len({round(centres_x[index + 1] - centres_x[index], 6) for index in range(4)}) != 1:
+        errors.append("figure columns are not evenly spaced")
+    if len({round(centres_y[index + 1] - centres_y[index], 6) for index in range(2)}) != 1:
+        errors.append("figure rows are not evenly spaced")
+    if abs(centres_x[2] - geometry.center_seam_mm) > 1e-6:
+        errors.append("middle figure column is not centered on the seam")
+    if len({round(placement.rect.height_mm, 6) for placement in geometry.figures}) != 1:
+        errors.append("figures do not share one common foreground height")
+    expected_captions = tuple(f"{item.occurrence} {move_label(item.move)}" for item in build_spec().occurrences)
+    texts = tuple(item.text for item in manifest.text_items)
+    if (
+        texts.count(POSTER_TITLE) != 1
+        or texts.count("Follow the Moves") != 1
+        or texts.count("Dance Together") != 1
+        or tuple(item.text for item in manifest.text_items if item.role.startswith("caption-")) != expected_captions
+        or len(texts) != 18
+    ):
+        errors.append("poster text does not match the approved allowlist")
+    metadata = manifest.render_metadata
+    if (
+        metadata.get("pixels_per_mm") != POSTER_PIXELS_PER_MM
+        or metadata.get("width_px") != POSTER_REVIEW_WIDTH_PX
+        or metadata.get("height_px") != POSTER_REVIEW_HEIGHT_PX
+        or metadata.get("mode") != "1"
+        or metadata.get("resample") != "lanczos"
+        or metadata.get("dither") != "none"
+        or metadata.get("minimum_effective_ppi") != MIN_EFFECTIVE_PPI
+    ):
+        errors.append("poster render metadata is invalid")
+    if len(metadata.get("fonts", ())) != 2:
+        errors.append("poster font provenance is incomplete")
+    for placement in geometry.figures:
+        ppi = min(
+            1024 * 25.4 / placement.rect.width_mm,
+            1536 * 25.4 / placement.rect.height_mm,
+        )
+        if ppi < MIN_EFFECTIVE_PPI:
+            errors.append(f"piece-{placement.sequence:02d} has insufficient source PPI")
     for mask in manifest.masks:
         if not mask.rect.within(manifest.size):
             errors.append(f"mask {mask.owner}/{mask.kind} is outside the poster")
