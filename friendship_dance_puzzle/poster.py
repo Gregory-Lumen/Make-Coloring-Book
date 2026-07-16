@@ -546,7 +546,9 @@ def _make_geometry(
         MAX_FOREGROUND_HEIGHT_MM,
         MAX_FIGURE_WIDTH_MM / max(ratios.values()),
         min(
-            min(FIGURE_WIDTH_PX / ratio, FIGURE_HEIGHT_PX) * 25.4 / MIN_EFFECTIVE_PPI
+            min(FIGURE_WIDTH_PX / ratio, FIGURE_HEIGHT_PX)
+            * 25.4
+            / (MIN_EFFECTIVE_PPI + 0.1)
             for ratio in ratios.values()
         ),
     )
