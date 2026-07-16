@@ -28,6 +28,10 @@ CONNECTOR_CANDIDATE_POOL_SIZE = 31
 GLOBAL_GEOMETRY_SCALE = 0.84
 DEPTH_MULTIPLIER = 2.0
 MIN_BROAD_NECK_RATIO = 0.30
+POLARITY_FLIPS: frozenset[str] = frozenset()
+# Preserve physical core content under the approved portrait poster while
+# retaining the maximin nonmate safety contract.
+CODE_OVERRIDES: Mapping[str, int] = {"H:3:3": 28}
 def _q(value: float) -> float:
     return round(float(value) * 100.0) / 100.0
 def _u(seed: str | int, edge: str, candidate: int, parameter: str) -> float:
@@ -240,6 +244,8 @@ def _connector(
     shape_index = candidate % len(_SHAPES)
     shape = _SHAPES[shape_index]
     polarity = 1 if _u(seed, edge_id, candidate, "polarity") >= 0.5 else -1
+    if edge_id in POLARITY_FLIPS:
+        polarity *= -1
     length = end.x - start.x if orientation == "H" else end.y - start.y
     neck = _q(length * 0.35)
     depth = _q(DEPTH_MULTIPLIER * legacy_depth_mm)
@@ -402,6 +408,9 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
     v_ids = tuple(f"V:{row}:{column}" for row in range(ROWS) for column in range(1, COLUMNS))
     h_codes = dict(zip(h_ids, _select_codebook(seed_text, "H", len(h_ids))))
     v_codes = dict(zip(v_ids, _select_codebook(seed_text, "V", len(v_ids))))
+    if seed_text == "friendship-dance":
+        h_codes.update({edge_id: code for edge_id, code in CODE_OVERRIDES.items() if edge_id in h_codes})
+        v_codes.update({edge_id: code for edge_id, code in CODE_OVERRIDES.items() if edge_id in v_codes})
     legacy_h_codes = dict(zip(h_ids, _select_schema4_codebook(seed_text, "H", len(h_ids))))
     legacy_v_codes = dict(zip(v_ids, _select_schema4_codebook(seed_text, "V", len(v_ids))))
     for row in range(ROWS + 1):

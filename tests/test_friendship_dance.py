@@ -544,6 +544,10 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
     assert not nonmate_safety_passes(2.999999, 15.0)
     assert not nonmate_safety_passes(3.0, 14.999999)
 
+    assert generate_geometry("friendship-dance").edge(
+        "H:3:3"
+    ).parameters.candidate_id == 28
+
 
 @pytest.mark.parametrize("seed", [f"stress-{index}" for index in range(20)])
 def test_geometry_seed_stress_is_valid_and_rejects_all_nonmates(seed: str) -> None:
