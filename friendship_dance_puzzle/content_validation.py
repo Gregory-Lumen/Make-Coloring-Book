@@ -98,25 +98,21 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
     geometry = poster.geometry
     if manifest.title != POSTER_TITLE:
         errors.append("poster title must be exactly Friendship Dance!")
-    if abs(manifest.size.aspect_ratio - 16 / 9) > 1e-6:
-        errors.append("poster must be a 16:9 landscape composition")
-    if manifest.size.width_mm <= manifest.size.height_mm:
-        errors.append("poster must be landscape")
+    if manifest.size.width_mm >= manifest.size.height_mm:
+        errors.append("poster must be portrait")
     if len(geometry.figures) != 15:
         errors.append("poster must contain exactly fifteen figures")
         return errors
     if tuple((p.row, p.column) for p in geometry.figures) != tuple(
-        (row, column) for row in range(3) for column in range(5)
+        (row, column) for row in range(5) for column in range(3)
     ):
         errors.append("figures must use the exact 3x5 row-major layout")
     if tuple(p.move for p in geometry.figures) != tuple(move.value for move in MOVE_ORDER):
         errors.append("figure move order does not match the canonical dance")
     if abs(geometry.third_column_offset_mm) > 1e-9:
         errors.append("third dance column must not receive a special seam offset")
-    if len(geometry.motif_rects) > manifest.secondary_motif_cap:
-        errors.append("secondary motif count exceeds its cap")
-    if len(manifest.motif_bindings) < 10 or len(manifest.motif_placements) != len(geometry.motif_rects):
-        errors.append("poster must bind a continuous approved symbol border")
+    if geometry.motif_rects or manifest.motif_bindings or manifest.motif_placements:
+        errors.append("portrait poster must not contain decorative symbols or a border")
     if len({p.asset_id for p in geometry.figures}) != 15:
         errors.append("figure asset identities must be distinct")
     if len(manifest.occurrence_bindings) != 15:
@@ -126,16 +122,16 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
             errors.append(f"piece-{placement.sequence:02d} is outside the poster")
         if placement.path_clearance_mm < MIN_PATH_CLEARANCE_MM:
             errors.append(f"piece-{placement.sequence:02d} lacks path clearance")
-    centres_x = [placement.rect.x_mm + placement.rect.width_mm / 2 for placement in geometry.figures[:5]]
+    centres_x = [placement.rect.x_mm + placement.rect.width_mm / 2 for placement in geometry.figures[:3]]
     centres_y = [
         geometry.figures[index].rect.y_mm + geometry.figures[index].rect.height_mm / 2
-        for index in (0, 5, 10)
+        for index in (0, 3, 6, 9, 12)
     ]
-    if len({round(centres_x[index + 1] - centres_x[index], 6) for index in range(4)}) != 1:
+    if len({round(centres_x[index + 1] - centres_x[index], 6) for index in range(2)}) != 1:
         errors.append("figure columns are not evenly spaced")
-    if len({round(centres_y[index + 1] - centres_y[index], 6) for index in range(2)}) != 1:
+    if len({round(centres_y[index + 1] - centres_y[index], 6) for index in range(4)}) != 1:
         errors.append("figure rows are not evenly spaced")
-    if abs(centres_x[2] - geometry.center_seam_mm) > 1e-6:
+    if abs(centres_x[1] - geometry.center_seam_mm) > 1e-6:
         errors.append("middle figure column is not centered on the seam")
     if len({round(placement.rect.height_mm, 6) for placement in geometry.figures}) != 1:
         errors.append("figures do not share one common foreground height")
@@ -143,10 +139,8 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
     texts = tuple(item.text for item in manifest.text_items)
     if (
         texts.count(POSTER_TITLE) != 1
-        or texts.count("Follow the Moves") != 1
-        or texts.count("Dance Together") != 1
         or tuple(item.text for item in manifest.text_items if item.role.startswith("caption-")) != expected_captions
-        or len(texts) != 18
+        or len(texts) != 16
     ):
         errors.append("poster text does not match the approved allowlist")
     metadata = manifest.render_metadata
@@ -162,6 +156,12 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
         errors.append("poster render metadata is invalid")
     if len(metadata.get("fonts", ())) != 2:
         errors.append("poster font provenance is incomplete")
+    expected_mapping = {
+        sequence: 10 if sequence == 3 else 3 if sequence == 10 else sequence
+        for sequence in range(1, 16)
+    }
+    if len(manifest.display_mapping) != 15:
+        errors.append("portrait presentation mapping is incomplete")
     for placement in geometry.figures:
         ppi = min(
             1024 * 25.4 / placement.rect.width_mm,
@@ -169,6 +169,8 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
         )
         if ppi < MIN_EFFECTIVE_PPI:
             errors.append(f"piece-{placement.sequence:02d} has insufficient source PPI")
+        if placement.display_occurrence != expected_mapping[placement.sequence]:
+            errors.append(f"piece-{placement.sequence:02d} has an invalid display mapping")
     for mask in manifest.masks:
         if not mask.rect.within(manifest.size):
             errors.append(f"mask {mask.owner}/{mask.kind} is outside the poster")
@@ -197,8 +199,8 @@ def validate_content(poster: PosterComposition, *, strict: bool = True) -> Conte
     primary_kinds = {mask.kind for mask in poster.masks if mask.primary}
     if not {"figure", "title", "number", "label"} <= primary_kinds:
         errors.append("semantic primary masks must cover figures, title, numbers, and labels")
-    if any(mask.kind == "secondary-motif" and mask.primary for mask in poster.masks):
-        errors.append("secondary motifs cannot be primary ownership masks")
+    if any(mask.kind == "secondary-motif" for mask in poster.masks):
+        errors.append("portrait poster must not contain secondary motif masks")
     if any(mask.kind in {"number", "label"} and mask.rect.height_mm < MIN_TEXT_SIZE_MM
            for mask in poster.masks):
         errors.append("labels and sequence numbers must be at least 6mm high")
@@ -219,7 +221,7 @@ def validate_content(poster: PosterComposition, *, strict: bool = True) -> Conte
         ):
             errors.append(f"occurrence {occurrence} has changed identity metadata")
     for placement in poster.geometry.figures:
-        binding = bindings.get(placement.occurrence)
+        binding = bindings.get(placement.display_occurrence)
         if binding is None or placement.asset_id != binding.get("asset_id"):
             errors.append(f"piece-{placement.sequence:02d} is not bound to its manifest asset")
     report = ContentValidation(not errors, tuple(errors), tuple(warnings), scores, ownership)

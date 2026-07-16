@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from .dimensions import (
-    A4_LANDSCAPE_HEIGHT_MM,
-    A4_LANDSCAPE_WIDTH_MM,
+    A4_PORTRAIT_HEIGHT_MM,
+    A4_PORTRAIT_WIDTH_MM,
     FIGURE_HEIGHT_PX,
     FIGURE_WIDTH_PX,
     PIECE_AREA_HEIGHT_MM,
@@ -22,9 +22,9 @@ from .poster import INSTRUCTION_TEXTS, PosterComposition, caption_rects
 from .render_preview import CubicPath, OverlayReview, Piece
 
 MM = 72.0 / 25.4
-A4_LANDSCAPE = (
-    A4_LANDSCAPE_WIDTH_MM * MM,
-    A4_LANDSCAPE_HEIGHT_MM * MM,
+A4_PORTRAIT = (
+    A4_PORTRAIT_WIDTH_MM * MM,
+    A4_PORTRAIT_HEIGHT_MM * MM,
 )
 FIXED_TITLE = "Friendship Dance - Reference and Cut Pages"
 FONT_REGULAR = "AtkinsonHyperlegible"
@@ -69,7 +69,7 @@ def _text(
 
 def _page_background(canvas: Any) -> None:
     canvas.setFillColorRGB(1, 1, 1)
-    canvas.rect(0, 0, *A4_LANDSCAPE, stroke=0, fill=1)
+    canvas.rect(0, 0, *A4_PORTRAIT, stroke=0, fill=1)
 
 
 def _north_arrow(canvas: Any, x: float, y: float, size: float = 7 * MM) -> None:
@@ -103,7 +103,7 @@ def _piece_origin(piece: Piece) -> tuple[float, float, tuple[float, float, float
     height = bounds[3] - bounds[1]
     if width > PIECE_AREA_WIDTH_MM or height > PIECE_AREA_HEIGHT_MM:
         raise ValueError(
-            f"{piece.piece_id} does not fit the annotated landscape A4 envelope"
+            f"{piece.piece_id} does not fit the annotated portrait A4 envelope"
         )
     x = (
         PIECE_SIDE_MARGIN_MM * MM
@@ -226,7 +226,7 @@ def _draw_poster(
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(0.7 * MM)
     _scene_text(
-        canvas, 648.0, 77.0, "Friendship Dance!", 54.0,
+        canvas, composition.geometry.size.width_mm / 2, 112.0, "Friendship Dance!", 54.0,
         origin_x, origin_y, bounds, string_width, bold=True, centered=True,
     )
     for _, text, rect, rotation in INSTRUCTION_TEXTS:
@@ -246,7 +246,7 @@ def _draw_poster(
         rect = placement.rect
         rect_bounds = (rect.x_mm, rect.y_mm, rect.right_mm, rect.bottom_mm)
         if _overlaps(bounds, rect_bounds):
-            asset = assets[placement.occurrence]
+            asset = assets[placement.display_occurrence]
             source_ratio = FIGURE_WIDTH_PX / FIGURE_HEIGHT_PX
             draw_height = min(rect.height_mm, rect.width_mm / source_ratio)
             draw_width = draw_height * source_ratio
@@ -270,7 +270,7 @@ def _draw_poster(
             number_rect.x_mm + 19,
             number_rect.bottom_mm,
             placement.caption,
-            18.0,
+            28.0,
             origin_x,
             origin_y,
             bounds,
@@ -293,13 +293,13 @@ def _draw_poster(
 def _reference_page(canvas: Any, review: OverlayReview, image_reader: Any) -> None:
     _page_background(canvas)
     width, height = review.poster.size
-    available_width = A4_LANDSCAPE[0] - 20 * MM
-    available_height = A4_LANDSCAPE[1] - 24 * MM
+    available_width = A4_PORTRAIT[0] - 20 * MM
+    available_height = A4_PORTRAIT[1] - 24 * MM
     scale = min(available_width / width, available_height / height)
-    x = (A4_LANDSCAPE[0] - width * scale) / 2
-    y = (A4_LANDSCAPE[1] - height * scale) / 2
+    x = (A4_PORTRAIT[0] - width * scale) / 2
+    y = (A4_PORTRAIT[1] - height * scale) / 2
     _text(
-        canvas, 10 * MM, A4_LANDSCAPE[1] - 7 * MM,
+        canvas, 10 * MM, A4_PORTRAIT[1] - 7 * MM,
         "Friendship Dance reference overlay", 13, bold=True,
     )
     canvas.drawImage(
@@ -347,13 +347,13 @@ def _piece_page(
     canvas.setLineWidth(0.25 * MM)
     canvas.drawPath(cut, stroke=1, fill=0)
     _text(
-        canvas, 5 * MM, A4_LANDSCAPE[1] - 6 * MM,
+        canvas, 5 * MM, A4_PORTRAIT[1] - 6 * MM,
         f"Piece {number:02d}/30  {piece.piece_id}", 11, bold=True,
     )
     _north_arrow(
         canvas,
-        A4_LANDSCAPE[0] - 10 * MM,
-        A4_LANDSCAPE[1] - 9 * MM,
+        A4_PORTRAIT[0] - 10 * MM,
+        A4_PORTRAIT[1] - 9 * MM,
         5 * MM,
     )
     _scale_bar(canvas, 5 * MM, 6 * MM)
@@ -367,7 +367,7 @@ def _piece_page(
 def _prepare(canvas_type: Any) -> tuple[Any, BytesIO]:
     stream = BytesIO()
     canvas = canvas_type(
-        stream, pagesize=A4_LANDSCAPE, pageCompression=0, invariant=1
+        stream, pagesize=A4_PORTRAIT, pageCompression=0, invariant=1
     )
     canvas.setTitle(FIXED_TITLE)
     canvas.setAuthor("Friendship Dance")
@@ -386,7 +386,7 @@ def build_pdf(
     *,
     destination: str | os.PathLike[str] | None = None,
 ) -> bytes | Path:
-    """Build one deterministic 31-page landscape A4 PDF at one physical scale."""
+    """Build one deterministic 31-page portrait A4 PDF at one physical scale."""
     if not isinstance(review, OverlayReview):
         raise TypeError("review must be an approved OverlayReview")
     if not isinstance(composition, PosterComposition):

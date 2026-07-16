@@ -50,7 +50,7 @@ def _read(root: Path, name: str, errors: list[str]) -> bytes:
 
 
 def verify_pdf(pdf: Any, *, expected_pages: int = 31) -> VerificationResult:
-    """Check page count, A4 landscape geometry, fixed safety text, and PDF readability."""
+    """Check page count, A4 portrait geometry, fixed safety text, and PDF readability."""
     errors: list[str] = []
     raw = _bytes(pdf)
     try:
@@ -62,9 +62,9 @@ def verify_pdf(pdf: Any, *, expected_pages: int = 31) -> VerificationResult:
         for index, page in enumerate(reader.pages):
             box = page.mediabox
             width, height = float(box.width), float(box.height)
-            if not (height < width and abs(width - 841.8898) < 0.1 and
-                    abs(height - 595.2756) < 0.1):
-                errors.append(f"page {index + 1} is not landscape A4")
+            if not (width < height and abs(width - 595.2756) < 0.1 and
+                    abs(height - 841.8898) < 0.1):
+                errors.append(f"page {index + 1} is not portrait A4")
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
         if "REFERENCE - NOT TO SCALE - DO NOT CUT" not in text:
             errors.append("reference safety disclaimer is missing")

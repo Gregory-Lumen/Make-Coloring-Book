@@ -122,8 +122,8 @@ def _piece(value: Any, index: int) -> Piece:
     if not isinstance(value, Mapping):
         raise TypeError("pieces must be Piece records or mappings")
     piece_id = str(value.get("piece_id", value.get("id", f"piece-{index + 1:02d}")))
-    return Piece(piece_id, int(value.get("row", index // 6)),
-                 int(value.get("column", index % 6)), _commands(value["path"]),
+    return Piece(piece_id, int(value.get("row", index // 5)),
+                 int(value.get("column", index % 5)), _commands(value["path"]),
                  str(value.get("figure_id", "")), float(value.get("waste", 0.0)),
                  tuple(str(item) for item in value.get("nearest_alternatives", ())))
 
@@ -160,8 +160,8 @@ def _poster(value: Any) -> Image.Image:
         with Image.open(value) as source:
             image = source.convert("RGB")
         if image.width > 4096:
-            height = round(image.height * 1296 / image.width)
-            return image.resize((1296, height), Image.Resampling.LANCZOS)
+            height = round(image.height * 850 / image.width)
+            return image.resize((850, height), Image.Resampling.LANCZOS)
         return image
     if isinstance(value, (bytes, bytearray)):
         from io import BytesIO

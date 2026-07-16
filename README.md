@@ -178,6 +178,11 @@ manifests, and approvals are verified rather than silently replaced. Add
 `--online` to an explicit generation command to use Azure after a cache miss;
 fixture mode remains the default.
 
+The physical master is a portrait 5-by-6 jigsaw layout. Its 3-by-5 portrait
+poster preview uses only the title and numbered move captions; approved
+occurrence images remain the direct source artwork for future portrait-A4
+piece pages.
+
 For each provider response, the pipeline retains the exact source PNG under
 `images/raw/candidates/` or `images/raw/occurrences/` and records its
 content-addressed path and SHA-256 in `images/manifest.json` before

@@ -33,7 +33,7 @@ APPROVAL_STAGES = tuple(ApprovalStage)
 REQUIRED_UPSTREAM_COUNTS = {
     ApprovalStage.CANONICALS: 0,
     ApprovalStage.OCCURRENCES: 1,
-    ApprovalStage.POSTER: 1,
+    ApprovalStage.POSTER: 2,
     ApprovalStage.OVERLAY: 2,
 }
 

@@ -8,7 +8,12 @@ from .geometry import (
     NONMATE_RMS_MIN_MM, SAMPLE_STEP_MM, CubicSegment, EdgeRecord, Point, PuzzleGeometry,
     piece_boundary_edges, piece_bounds, reverse_edge,
 )
-from .dimensions import PIECE_AREA_HEIGHT_MM, PIECE_AREA_WIDTH_MM
+from .dimensions import (
+    PIECE_AREA_HEIGHT_MM,
+    PIECE_AREA_WIDTH_MM,
+    PUZZLE_COLUMNS,
+    PUZZLE_ROWS,
+)
 class GeometryValidationError(ValueError):
     """Raised only when strict validation is explicitly requested."""
 @dataclass(frozen=True)
@@ -128,16 +133,16 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
     issues: list[ValidationIssue] = []
     checks = ["topology", "reversal", "quantization", "piece-envelope", "closure",
               "self-intersection", "union-overlap", "area"]
-    if (geometry.columns, geometry.rows) != (6, 5):
-        issues.append(ValidationIssue("grid", "geometry must be a 6-column by 5-row grid"))
+    if (geometry.columns, geometry.rows) != (PUZZLE_COLUMNS, PUZZLE_ROWS):
+        issues.append(ValidationIssue("grid", "geometry must be a 5-column by 6-row grid"))
     if len(geometry.pieces) != 30:
         issues.append(ValidationIssue("pieces", "geometry must contain exactly 30 pieces"))
     if len(geometry.interior_edges) != 49 or len(geometry.exterior_edges) != 22:
         issues.append(ValidationIssue("edges", "geometry must contain 49 interior and 22 exterior edges"))
     if geometry.scale_mm_per_unit != 1.0:
         issues.append(ValidationIssue("scale", "all geometry must use one zero-rotation physical scale"))
-    if abs(geometry.page_width_mm / geometry.page_height_mm - 16 / 9) > 1e-9:
-        issues.append(ValidationIssue("scene", "geometry must cover the 16:9 poster scene"))
+    if geometry.page_width_mm >= geometry.page_height_mm:
+        issues.append(ValidationIssue("scene", "geometry must cover the portrait poster scene"))
     if len(set(geometry.piece_ids)) != len(geometry.pieces) or len(set(geometry.edge_ids)) != len(geometry.edges):
         issues.append(ValidationIssue("identifiers", "piece and edge identifiers must be unique"))
     pieces_by_id = {piece.piece_id: piece for piece in geometry.pieces}
@@ -196,7 +201,7 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
             issues.append(ValidationIssue(
                 "piece-envelope",
                 f"{piece.piece_id} envelope {width:.2f}x{height:.2f}mm "
-                "does not fit the annotated landscape A4 piece area",
+                "does not fit the annotated portrait A4 piece area",
             ))
         for edge_id in piece.edge_ids:
             if edge_id not in geometry.edge_ids:

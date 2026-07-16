@@ -391,8 +391,10 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
                             ApprovalStage.OCCURRENCES, (
                                 _release(root, "canonical-manifest.json", canonical),
                             ))
-            version, upstream, name = "poster-v2", (
+            geometry = _manifest(root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT)
+            version, upstream, name = "poster-v3", (
                 _release(root, "occurrence-manifest.json", occurrence),
+                _release(root, "geometry-manifest.json", geometry),
             ), "poster-approval.json"
         else:
             manifest = _manifest(
@@ -401,12 +403,11 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
             geometry = _manifest(
                 root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
             )
-            poster = _manifest(
-                root, "poster-manifest.json", POSTER_ASSET_COUNT
-            )
-            _check_approval(root, "poster-approval.json", poster, "poster-v2",
+            poster = _manifest(root, "poster-manifest.json", POSTER_ASSET_COUNT)
+            _check_approval(root, "poster-approval.json", poster, "poster-v3",
                             ApprovalStage.POSTER, (
                                 _release(root, "occurrence-manifest.json", occurrence),
+                                _release(root, "geometry-manifest.json", geometry),
                             ))
             version, upstream, name = "overlay-v1", (
                 _release(root, "geometry-manifest.json", geometry),
@@ -518,11 +519,11 @@ def _poster(args: argparse.Namespace) -> int:
     writer(root / "poster.png", render_preview_png(poster))
     files = ("poster.json", "poster.svg", "poster.png")
     manifest = make_asset_manifest(
-        "poster-v2", tuple(AssetRecord(name, AssetRole.POSTER, name,
+        "poster-v3", tuple(AssetRecord(name, AssetRole.POSTER, name,
                                        sha256_bytes((root / name).read_bytes()),
                                        _media_type(name))
                            for name in files),
-        model="poster", api_version="offline", normalizer_version="poster-v2")
+        model="poster", api_version="offline", normalizer_version="poster-v3")
     _write_manifest(root, "poster-manifest.json", manifest, replace=args.refresh)
     publish_stage(root, "poster", "poster-manifest.json", manifest)
     print("Poster ready")
@@ -534,15 +535,16 @@ def _overlay(args: argparse.Namespace) -> int:
     poster_manifest = _manifest(
         root, "poster-manifest.json", POSTER_ASSET_COUNT
     )
-    geometry = _manifest(
-        root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
-    )
     occurrence = _manifest(
         root, "occurrence-manifest.json", OCCURRENCE_COUNT
     )
-    _check_approval(root, "poster-approval.json", poster_manifest, "poster-v2",
+    geometry = _manifest(
+        root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT
+    )
+    _check_approval(root, "poster-approval.json", poster_manifest, "poster-v3",
                     ApprovalStage.POSTER, (
                         _release(root, "occurrence-manifest.json", occurrence),
+                        _release(root, "geometry-manifest.json", geometry),
                     ))
     composition = deserialize_poster(
         (root / "poster.json").read_text(encoding="utf-8")
@@ -639,12 +641,14 @@ def _verify(args: argparse.Namespace) -> int:
                     ApprovalStage.OCCURRENCES, (
                         _release(root, "canonical-manifest.json", canonical),
                     ))
+    geometry = _manifest(root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT)
     poster = _manifest(
         root, "poster-manifest.json", POSTER_ASSET_COUNT
     )
-    _check_approval(root, "poster-approval.json", poster, "poster-v2",
+    _check_approval(root, "poster-approval.json", poster, "poster-v3",
                     ApprovalStage.POSTER, (
                         _release(root, "occurrence-manifest.json", occurrence),
+                        _release(root, "geometry-manifest.json", geometry),
                     ))
     geometry = _manifest(
         root, "geometry-manifest.json", GEOMETRY_ASSET_COUNT

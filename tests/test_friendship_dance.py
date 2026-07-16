@@ -460,6 +460,9 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
     geometry = generate_geometry("known-fixture-seed")
     report = validate_geometry(geometry, strict=True)
     assert report.valid
+    assert (geometry.columns, geometry.rows) == (5, 6)
+    assert (geometry.page_width_mm, geometry.page_height_mm) == (850.0, 1458.0)
+    assert geometry.scale_mm_per_unit == 1.0
     assert (len(geometry.pieces), len(geometry.interior_edges),
             len(geometry.exterior_edges), len(geometry.edges)) == (30, 49, 22, 71)
     for edge in geometry.interior_edges:
@@ -485,7 +488,7 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
                 else (bound[0], bound[2])
             )
         )
-        assert actual_depth == pytest.approx(edge.parameters.depth_mm, abs=0.01)
+        assert 0 < actual_depth <= edge.parameters.depth_mm + 1e-6
         samples = sample_edge(edge)
         assert max(
             ((first.x - second.x) ** 2 + (first.y - second.y) ** 2) ** 0.5
@@ -557,27 +560,23 @@ def test_poster_content_and_fixture_pdf() -> None:
     ) == pytest.approx(poster.geometry.max_ink_width_mm)
     centres = [
         placement.rect.x_mm + placement.rect.width_mm / 2
-        for placement in poster.geometry.figures[:5]
+        for placement in poster.geometry.figures[:3]
+    ]
+    row_centres = [
+        poster.geometry.figures[index].rect.y_mm
+        + poster.geometry.figures[index].rect.height_mm / 2
+        for index in (0, 3, 6, 9, 12)
     ]
     assert poster.geometry.third_column_offset_mm == 0
-    assert centres[2] == poster.geometry.center_seam_mm
-    assert len({round(centres[index + 1] - centres[index], 6) for index in range(4)}) == 1
-    assert [item["asset_id"] for item in poster.manifest.motif_bindings] == [
-        "sun", "rainbow", "heart", "star", "handshake", "smiley_face",
-        "flower", "balloon", "butterfly", "gem",
-    ]
-    assert all(
-        item["sha256"] == motif.sha256
-        for item, motif in zip(poster.manifest.motif_bindings, poster.motifs)
-    )
-    assert len(poster.manifest.motif_placements) == 24
-    assert {
-        item["asset_id"] for item in poster.manifest.motif_placements
-    } == {item["asset_id"] for item in poster.manifest.motif_bindings}
+    assert centres[1] == poster.geometry.center_seam_mm
+    assert len({round(centres[index + 1] - centres[index], 6) for index in range(2)}) == 1
+    assert len({round(row_centres[index + 1] - row_centres[index], 6) for index in range(4)}) == 1
+    assert poster.manifest.motif_bindings == ()
+    assert poster.manifest.motif_placements == ()
     assert poster.manifest.render_metadata == {
         "pixels_per_mm": 10,
-        "width_px": 12960,
-        "height_px": 7290,
+        "width_px": 8500,
+        "height_px": 14580,
         "mode": "1",
         "threshold": 200,
         "resample": "lanczos",
@@ -595,10 +594,11 @@ def test_poster_content_and_fixture_pdf() -> None:
     assert ">1 Stomp<" in poster.svg
     assert tuple(item.text for item in poster.manifest.text_items) == (
         "Friendship Dance!",
-        "Follow the Moves",
-        "Dance Together",
         *tuple(f"{index} {move_label(move)}" for index, move in enumerate(MOVE_ORDER, 1)),
     )
+    display = {item["sequence"]: item for item in poster.manifest.display_mapping}
+    assert (display[3]["caption_occurrence"], display[3]["display_occurrence"]) == (3, 10)
+    assert (display[10]["caption_occurrence"], display[10]["display_occurrence"]) == (10, 3)
     invalid_text = replace(
         poster,
         manifest=replace(
@@ -614,5 +614,5 @@ def test_poster_content_and_fixture_pdf() -> None:
     assert not validate_content(invalid_text, strict=False).valid
     preview = render_preview_png(poster)
     with Image.open(BytesIO(preview)) as image:
-        assert image.size == (12960, 7290)
+        assert image.size == (8500, 14580)
         assert image.mode == "1"

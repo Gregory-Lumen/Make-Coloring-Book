@@ -6,11 +6,16 @@ import json
 import math
 from typing import Any, Iterable, Mapping
 
-from .dimensions import SCENE_HEIGHT_MM, SCENE_WIDTH_MM
+from .dimensions import (
+    PUZZLE_COLUMNS,
+    PUZZLE_ROWS,
+    SCENE_HEIGHT_MM,
+    SCENE_WIDTH_MM,
+)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 GEOMETRY_SCHEMA_VERSION = SCHEMA_VERSION
-COLUMNS, ROWS = 6, 5
+COLUMNS, ROWS = PUZZLE_COLUMNS, PUZZLE_ROWS
 GRID_ORIGIN_MM = (0.0, 0.0)
 CELL_WIDTH_MM = SCENE_WIDTH_MM / COLUMNS
 CELL_HEIGHT_MM = SCENE_HEIGHT_MM / ROWS
@@ -322,7 +327,7 @@ def _require_safe_codebook(geometry: PuzzleGeometry) -> None:
 
 
 def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
-    """Generate the canonical 6 by 5 landscape geometry."""
+    """Generate the canonical 5 by 6 portrait geometry."""
     seed_text = str(seed)
     ox, oy = GRID_ORIGIN_MM
     pieces = tuple(
