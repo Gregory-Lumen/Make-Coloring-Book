@@ -59,7 +59,7 @@ def _piece_content(
     ink = poster.convert("L").point(lambda value: 255 if value < 128 else 0)
     primary = _mask_image(poster.size, masks, scale, primary=True)
     secondary = _mask_image(poster.size, masks, scale, primary=False)
-    heatmap = Image.new("L", poster.size, 255)
+    heatmap = Image.new("RGB", poster.size, (255, 255, 255))
     heatmap_draw = ImageDraw.Draw(heatmap)
     rows: list[dict[str, Any]] = []
     kernel = max(3, round(2 * PATH_CLEARANCE_MM * scale) | 1)
@@ -99,8 +99,20 @@ def _piece_content(
                 "valid": valid,
             }
         )
-        shade = max(0, 235 - min(primary_ink, 235))
-        heatmap_draw.polygon(polygon, fill=shade, outline=0)
+        ratio = min(1.0, primary_ink / 1000)
+        color = (255, round(245 - 115 * ratio), round(255 - 25 * ratio))
+        heatmap_draw.polygon(polygon, fill=color, outline=(150, 0, 90))
+        heatmap_draw.text(
+            (round(bounds[0] + 6), round(bounds[1] + 6)),
+            piece.piece_id,
+            fill=(60, 0, 40),
+        )
+    legend = (
+        (10, 10, 210, 45),
+        "Primary content: light -> strong",
+    )
+    heatmap_draw.rectangle(legend[0], fill=(255, 255, 255), outline=(150, 0, 90))
+    heatmap_draw.text((18, 20), legend[1], fill=(60, 0, 40))
     return rows, heatmap
 
 

@@ -78,6 +78,18 @@ def test_public_cli_enforces_gates_and_replays_deterministically(
     _run(tmp_path, "compose-poster", "--refresh")
     _run(tmp_path, "approve-poster", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "make-overlay-review")
+    with Image.open(tmp_path / "overlay.png") as overlay:
+        colors = {
+            color: count
+            for count, color in overlay.convert("RGB").getcolors(maxcolors=1_000_000)
+        }
+    total = sum(colors.values())
+    assert colors.get((255, 255, 255), 0) / total > 0.5
+    assert colors.get((210, 0, 80), 0) > 0
+    assert any(red > green * 1.5 and red > blue * 1.2 for red, green, blue in colors)
+    with Image.open(tmp_path / "content-heatmap.png") as heatmap:
+        heatmap_colors = heatmap.convert("RGB").getcolors(maxcolors=1_000_000)
+    assert heatmap_colors is not None and len(heatmap_colors) > 2
     _run(tmp_path, "approve-overlay", "--reviewer", "fixture-reviewer")
     _run(tmp_path, "build-pdf")
     _run(tmp_path, "verify")

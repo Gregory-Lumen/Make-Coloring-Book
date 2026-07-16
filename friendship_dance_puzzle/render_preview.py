@@ -258,7 +258,9 @@ def _path_points(path: CubicPath, max_step: float = 0.5) -> list[tuple[float, fl
 
 
 def _render_overlay(poster: Image.Image, pieces: Sequence[Piece], scale: int) -> bytes:
-    image = poster.resize((poster.width * scale, poster.height * scale), Image.Resampling.LANCZOS)
+    image = poster.convert("RGB").resize(
+        (poster.width * scale, poster.height * scale), Image.Resampling.LANCZOS
+    )
     draw = ImageDraw.Draw(image)
     for piece in pieces:
         path = _scaled_path(piece.path, image.width, image.height, poster)
@@ -266,9 +268,25 @@ def _render_overlay(poster: Image.Image, pieces: Sequence[Piece], scale: int) ->
             path, max_step=0.5 * scale
         )]
         if points:
-            draw.line(points + [points[0]], fill=(0, 0, 0), width=max(2, scale))
+            draw.line(points + [points[0]], fill=(255, 255, 255), width=max(4, scale * 3))
+            draw.line(points + [points[0]], fill=(210, 0, 80), width=max(2, scale))
             x, y = points[0]
-            draw.text((x + 3 * scale, y + 3 * scale), piece.piece_id, fill=(0, 0, 0))
+            label = piece.piece_id
+            box = draw.textbbox((x, y), label)
+            padding = max(2, scale)
+            draw.rounded_rectangle(
+                (
+                    box[0] - padding,
+                    box[1] - padding,
+                    box[2] + padding,
+                    box[3] + padding,
+                ),
+                radius=padding,
+                fill=(255, 255, 255),
+                outline=(210, 0, 80),
+                width=max(1, scale // 2),
+            )
+            draw.text((x, y), label, fill=(90, 0, 35))
     from io import BytesIO
     output = BytesIO()
     image.save(output, "PNG", optimize=False, compress_level=9)

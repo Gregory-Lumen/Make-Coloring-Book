@@ -556,14 +556,15 @@ def _overlay(args: argparse.Namespace) -> int:
         semantic_masks=composition.masks,
     )
     for name, content in review.files().items():
-        _write_once(root / name, content)
+        writer = _write_explicit if args.refresh else _write_once
+        writer(root / name, content)
     manifest = make_asset_manifest(
         "overlay-v1", tuple(AssetRecord(name, AssetRole.OTHER, name,
                                         sha256_bytes((root / name).read_bytes()),
                                         _media_type(name))
                             for name in review.files()),
         model="overlay", api_version="offline", normalizer_version="overlay-v1")
-    _write_manifest(root, "overlay-manifest.json", manifest)
+    _write_manifest(root, "overlay-manifest.json", manifest, replace=args.refresh)
     publish_stage(root, "overlay", "overlay-manifest.json", manifest)
     print("Overlay review ready")
     return 0
@@ -719,6 +720,12 @@ def _parser() -> argparse.ArgumentParser:
                 "--refresh",
                 action="store_true",
                 help="Explicitly replace and republish the current unapproved stage.",
+            )
+        if name == "make-overlay-review":
+            command.add_argument(
+                "--refresh",
+                action="store_true",
+                help="Explicitly rebuild and republish current unapproved review artifacts.",
             )
         command.set_defaults(handler=handler)
     canonical = commands.add_parser("generate-canonicals")
