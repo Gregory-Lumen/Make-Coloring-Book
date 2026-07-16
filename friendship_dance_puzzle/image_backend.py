@@ -179,7 +179,7 @@ class FixtureDanceBackend:
         draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=0)
         draw.line((cx, cy + radius, cx - 70, 1190), fill=0, width=34)
         draw.line((cx, cy + radius, cx + 70, 1190), fill=0, width=34)
-        arm = 130 + digest[3] % 90
+        arm = 170 + digest[3] % 100
         draw.line((cx, cy + 120, cx - arm, cy + 300), fill=0, width=30)
         draw.line((cx, cy + 120, cx + arm, cy + 300), fill=0, width=30)
         if edit:

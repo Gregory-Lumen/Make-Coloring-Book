@@ -229,7 +229,7 @@ def build_review_reports(
     )
     geometry_report = canonical_json(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "approval": "pending",
             "poster_digest": poster_digest,
             "geometry_digest": geometry_digest,
@@ -249,6 +249,26 @@ def build_review_reports(
                 "method": "sampled-raster-primary-ink",
             },
             "wrong_fit": wrong_fit,
+            "physical_metrics": {
+                "units": "mm",
+                "common_scale_mm_per_unit": geometry.scale_mm_per_unit,
+                "printed_depth_mm": _summary(
+                    [edge.parameters.printed_depth_mm for edge in geometry.interior_edges]
+                ),
+                "schema4_depth_mm": _summary(
+                    [edge.parameters.legacy_printed_depth_mm for edge in geometry.interior_edges]
+                ),
+                "printed_neck_width_mm": _summary(
+                    [edge.parameters.printed_neck_width_mm for edge in geometry.interior_edges]
+                ),
+                "minimum_curvature_radius_mm": min(
+                    edge.parameters.min_curvature_radius_mm
+                    for edge in geometry.interior_edges
+                ),
+                "depth_multiplier": 2.0,
+                "broad_neck_ratio_minimum": 0.30,
+                "a4_portrait_envelope_mm": [200.0, 273.0],
+            },
         }
     )
     return ReviewReports(
@@ -257,3 +277,14 @@ def build_review_reports(
         wrong_fit_csv,
         geometry_report,
     )
+
+
+def _summary(values: Sequence[float]) -> dict[str, float]:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    median = (
+        ordered[middle]
+        if len(ordered) % 2
+        else (ordered[middle - 1] + ordered[middle]) / 2
+    )
+    return {"min": min(ordered), "median": median, "max": max(ordered)}

@@ -27,7 +27,12 @@ from friendship_dance_puzzle.artifact_io import (
     publish_release,
 )
 from friendship_dance_puzzle.content_validation import validate_content
-from friendship_dance_puzzle.geometry import generate_geometry, reverse_edge
+from friendship_dance_puzzle.geometry import (
+    MIN_BROAD_NECK_RATIO,
+    _schema4_printed_depth,
+    generate_geometry,
+    reverse_edge,
+)
 from friendship_dance_puzzle.geometry import piece_bounds
 from friendship_dance_puzzle.geometry import (
     NONMATE_CONTIGUOUS_MISMATCH_MIN_MM,
@@ -66,7 +71,7 @@ from friendship_dance_puzzle.poster import (
     render_preview_png,
 )
 from friendship_dance_puzzle.render_pdf import build_pdf
-from friendship_dance_puzzle.render_preview import make_overlay_review
+from friendship_dance_puzzle.render_preview import _geometry_records, _render_overlay, make_overlay_review
 from friendship_dance_puzzle.spec import (
     BodySupport,
     DanceMove,
@@ -463,8 +468,8 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
     report = validate_geometry(geometry, strict=True)
     assert report.valid
     assert (geometry.columns, geometry.rows) == (5, 6)
-    assert (geometry.page_width_mm, geometry.page_height_mm) == (850.0, 1458.0)
-    assert geometry.scale_mm_per_unit == 1.0
+    assert (geometry.page_width_mm, geometry.page_height_mm) == (714.0, 1224.72)
+    assert geometry.scale_mm_per_unit == 0.84
     assert (len(geometry.pieces), len(geometry.interior_edges),
             len(geometry.exterior_edges), len(geometry.edges)) == (30, 49, 22, 71)
     for edge in geometry.interior_edges:
@@ -473,9 +478,16 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
         assert reversed_edge.end == edge.start
         assert tuple(segment.reversed() for segment in reversed(reversed_edge.segments)) == edge.segments
         assert edge.parameters is not None
-        assert 18 <= edge.parameters.neck_width_mm <= 22
-        assert 10 <= edge.parameters.depth_mm <= 14
-        assert edge.parameters.bulb_width_mm >= 35
+        assert edge.parameters.neck_width_mm >= MIN_BROAD_NECK_RATIO * (
+            edge.end.x - edge.start.x if edge.orientation == "H" else edge.end.y - edge.start.y
+        )
+        assert edge.parameters.printed_neck_width_mm >= edge.parameters.neck_width_mm
+        assert edge.parameters.printed_depth_mm >= 1.95 * _schema4_printed_depth(
+            "known-fixture-seed", edge.edge_id, edge.parameters.legacy_candidate_id
+        )
+        assert edge.parameters.min_curvature_radius_mm >= 3
+        assert edge.parameters.cusp_free
+        assert edge.parameters.bulb_width_mm >= edge.parameters.neck_width_mm
         assert edge.parameters.bulb_radius_mm >= 6
         baseline = edge.start.y if edge.orientation == "H" else edge.start.x
         bounds = [
@@ -490,7 +502,7 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
                 else (bound[0], bound[2])
             )
         )
-        assert 0 < actual_depth <= edge.parameters.depth_mm + 1e-6
+        assert actual_depth == pytest.approx(edge.parameters.printed_depth_mm, abs=0.01)
         samples = sample_edge(edge)
         assert max(
             ((first.x - second.x) ** 2 + (first.y - second.y) ** 2) ** 0.5
@@ -661,3 +673,19 @@ def test_poster_content_and_fixture_pdf() -> None:
             assert bounds is not None
             ink_centre = (left + (bounds[0] + bounds[2]) / 2) / 10
             assert abs(ink_centre - centre) <= 1
+
+
+def test_overlay_review_uses_visible_review_colors() -> None:
+    geometry = generate_geometry("known-fixture-seed")
+    poster = Image.new("RGB", (850, 1458), "white")
+    overlay = _render_overlay(poster, _geometry_records(geometry, poster), scale=1)
+
+    with Image.open(BytesIO(overlay)) as image:
+        colors = {
+            color: count
+            for count, color in image.convert("RGB").getcolors(maxcolors=1_000_000)
+        }
+    total = sum(colors.values())
+    assert colors[(255, 255, 255)] / total > 0.5
+    assert colors[(210, 0, 80)] > 0
+    assert any(red > green * 1.5 and red > blue * 1.2 for red, green, blue in colors)

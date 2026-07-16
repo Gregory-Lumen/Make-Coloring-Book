@@ -10,8 +10,11 @@ from typing import Any, Iterable
 
 from .approvals import (
     ApprovalError,
+    ApprovalStaleError,
     ApprovalStage,
+    SelectedAsset,
     UpstreamRelease,
+    artifact_digest,
     create_approval,
     load_approval,
     save_approval,
@@ -418,20 +421,48 @@ def _approve(args: argparse.Namespace, stage: ApprovalStage) -> int:
         existing = load_approval(target)
         if existing.stage is not stage:
             raise PipelineError(f"approval has the wrong stage: {target}")
-        verify_approval(
-            existing,
-            _approval_artifact(
-                root,
-                APPROVAL_MANIFEST_NAME[stage],
-                manifest,
-                stage,
-            ),
-            manifest.assets,
-            upstream,
-            artifact_version=version,
+        artifact = _approval_artifact(
+            root,
+            APPROVAL_MANIFEST_NAME[stage],
+            manifest,
+            stage,
         )
-        print(f"Approved {stage.value}")
-        return 0
+        try:
+            verify_approval(
+                existing,
+                artifact,
+                manifest.assets,
+                upstream,
+                artifact_version=version,
+            )
+            print(f"Approved {stage.value}")
+            return 0
+        except ApprovalStaleError:
+            reason = getattr(args, "reviewer_reason", None)
+            if stage is not ApprovalStage.POSTER or not isinstance(reason, str) or not reason.strip():
+                raise
+            if existing.artifact_sha256 != artifact_digest(artifact):
+                raise PipelineError("poster assets changed; a new human review is required")
+            if existing.selected_assets != tuple(
+                sorted((SelectedAsset.from_record(item) for item in manifest.assets),
+                       key=lambda item: item.asset_id)
+            ):
+                raise PipelineError("poster selected assets changed; a new human review is required")
+            reviewer = f"{args.reviewer.strip()} | geometry rebind: {reason.strip()}"
+            approval = create_approval(
+                artifact,
+                manifest.assets,
+                upstream,
+                artifact_version=version,
+                reviewer=reviewer,
+                model=manifest.model,
+                api_version=manifest.api_version,
+                normalizer_version=manifest.normalizer_version,
+                stage=stage,
+            )
+            save_approval(target, approval)
+            print(f"Approved {stage.value}")
+            return 0
     approval = create_approval(
         _approval_artifact(
             root,
@@ -720,6 +751,11 @@ def _parser() -> argparse.ArgumentParser:
                 "--refresh",
                 action="store_true",
                 help="Explicitly replace and republish the current unapproved stage.",
+            )
+        if name == "approve-poster":
+            command.add_argument(
+                "--reviewer-reason",
+                help="Required when rebinding an unchanged approved poster to new geometry.",
             )
         if name == "make-overlay-review":
             command.add_argument(

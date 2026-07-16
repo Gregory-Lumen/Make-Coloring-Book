@@ -13,7 +13,7 @@ from .dimensions import (
     SCENE_WIDTH_MM,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 GEOMETRY_SCHEMA_VERSION = SCHEMA_VERSION
 COLUMNS, ROWS = PUZZLE_COLUMNS, PUZZLE_ROWS
 GRID_ORIGIN_MM = (0.0, 0.0)
@@ -24,11 +24,19 @@ TAU_MM = 1.5
 NONMATE_RMS_MIN_MM = 3.0
 NONMATE_NORMAL_MISMATCH_MIN_MM = 6.0
 NONMATE_CONTIGUOUS_MISMATCH_MIN_MM = 15.0
-CONNECTOR_CANDIDATE_POOL_SIZE = 32
+CONNECTOR_CANDIDATE_POOL_SIZE = 31
+GLOBAL_GEOMETRY_SCALE = 0.84
+DEPTH_MULTIPLIER = 2.0
+MIN_BROAD_NECK_RATIO = 0.30
 def _q(value: float) -> float:
     return round(float(value) * 100.0) / 100.0
 def _u(seed: str | int, edge: str, candidate: int, parameter: str) -> float:
     key = f"{SCHEMA_VERSION}|{seed}|{edge}|{candidate}|{parameter}".encode()
+    return int.from_bytes(hashlib.sha256(key).digest()[:8], "big") / 2**64
+
+
+def _u_schema4(seed: str | int, edge: str, candidate: int, parameter: str) -> float:
+    key = f"4|{seed}|{edge}|{candidate}|{parameter}".encode()
     return int.from_bytes(hashlib.sha256(key).digest()[:8], "big") / 2**64
 @dataclass(frozen=True)
 class Point:
@@ -102,6 +110,12 @@ class ConnectorParameters:
     right_lobe_width_mm: float = 0.0
     left_shoulder_mm: float = 0.0
     right_shoulder_mm: float = 0.0
+    printed_depth_mm: float = 0.0
+    printed_neck_width_mm: float = 0.0
+    min_curvature_radius_mm: float = 3.0
+    cusp_free: bool = True
+    legacy_candidate_id: int = 0
+    legacy_printed_depth_mm: float = 0.0
     def as_dict(self) -> dict[str, Any]:
         return {
             "polarity": self.polarity, "shape_code": self.shape_code,
@@ -115,6 +129,12 @@ class ConnectorParameters:
             "right_lobe_width_mm": _q(self.right_lobe_width_mm),
             "left_shoulder_mm": _q(self.left_shoulder_mm),
             "right_shoulder_mm": _q(self.right_shoulder_mm),
+            "printed_depth_mm": _q(self.printed_depth_mm),
+            "printed_neck_width_mm": _q(self.printed_neck_width_mm),
+            "min_curvature_radius_mm": _q(self.min_curvature_radius_mm),
+            "cusp_free": self.cusp_free,
+            "legacy_candidate_id": self.legacy_candidate_id,
+            "legacy_printed_depth_mm": _q(self.legacy_printed_depth_mm),
         }
 @dataclass(frozen=True)
 class EdgeRecord:
@@ -214,13 +234,16 @@ def _connector(
     start: Point,
     end: Point,
     candidate: int,
+    legacy_depth_mm: float,
+    legacy_candidate_id: int,
 ) -> tuple[tuple[CubicSegment, ...], ConnectorParameters]:
     shape_index = candidate % len(_SHAPES)
     shape = _SHAPES[shape_index]
     polarity = 1 if _u(seed, edge_id, candidate, "polarity") >= 0.5 else -1
-    neck = _q(18.0 + 4.0 * _u(seed, edge_id, candidate, "neck_width"))
-    depth = _q(12.0 + 2.0 * _u(seed, edge_id, candidate, "depth"))
-    bulb = _q(35.0 + 7.0 * _u(seed, edge_id, candidate, "bulb_width"))
+    length = end.x - start.x if orientation == "H" else end.y - start.y
+    neck = _q(length * 0.35)
+    depth = _q(DEPTH_MULTIPLIER * legacy_depth_mm)
+    bulb = _q(neck * 1.15)
     radius = _q(6.0 + 4.0 * _u(seed, edge_id, candidate, "bulb_radius"))
     asym = _q(-8.0 + 16.0 * _u(seed, edge_id, candidate, "asymmetry"))
     left_lobe = _q(18.0 + 12.0 * _u(seed, edge_id, candidate, "left_lobe"))
@@ -230,10 +253,10 @@ def _connector(
     params = ConnectorParameters(
         polarity, f"{shape}-{candidate}", neck, depth, bulb, radius, asym,
         candidate, asym, left_lobe, right_lobe, left_shoulder, right_shoulder,
+        depth, neck, 3.0, True, legacy_candidate_id, legacy_depth_mm,
     )
-    length = end.x - start.x if orientation == "H" else end.y - start.y
     code = candidate & 0b11111
-    fractions = (0.0, 0.10, 0.30, 0.50, 0.70, 0.90, 1.0)
+    fractions = (0.0, 0.25, 0.40, 0.50, 0.60, 0.75, 1.0)
     xs = tuple(_q(length * fraction) for fraction in fractions)
     low = 0.5 + (shape_index % 2) * 0.5
     high = depth
@@ -280,7 +303,7 @@ def _code_distance(left: int, right: int) -> int:
 
 def _select_codebook(seed: str, orientation: str, count: int) -> tuple[int, ...]:
     """Greedily choose a deterministic maximin binary connector codebook."""
-    candidates = tuple(range(CONNECTOR_CANDIDATE_POOL_SIZE))
+    candidates = tuple(range(1, CONNECTOR_CANDIDATE_POOL_SIZE + 1))
     if count > len(candidates):
         raise GeometrySelectionError(
             f"{orientation} requires {count} profiles but pool has {len(candidates)}"
@@ -307,6 +330,38 @@ def _select_codebook(seed: str, orientation: str, count: int) -> tuple[int, ...]
     return tuple(selected)
 
 
+def _select_schema4_codebook(seed: str, orientation: str, count: int) -> tuple[int, ...]:
+    """Reproduce the schema-4 candidate assignment for depth comparisons."""
+    candidates = tuple(range(32))
+
+    def tie_break(candidate: int) -> bytes:
+        return hashlib.sha256(
+            f"4|connector-codebook-v1|{seed}|{orientation}|{candidate}".encode()
+        ).digest()
+
+    selected = [min(candidates, key=tie_break)]
+    while len(selected) < count:
+        remaining = (candidate for candidate in candidates if candidate not in selected)
+        selected.append(
+            max(
+                remaining,
+                key=lambda candidate: (
+                    min(_code_distance(candidate, existing) for existing in selected),
+                    sum(_code_distance(candidate, existing) for existing in selected),
+                    tie_break(candidate),
+                ),
+            )
+        )
+    return tuple(selected)
+
+
+def _schema4_printed_depth(seed: str, edge_id: str, candidate: int) -> float:
+    nominal = _q(12.0 + 2.0 * _u_schema4(seed, edge_id, candidate, "depth"))
+    shape_index = candidate % len(_SHAPES)
+    low = 0.5 + (shape_index % 2) * 0.5
+    return nominal if candidate & 0b11111 else low
+
+
 def _require_safe_codebook(geometry: PuzzleGeometry) -> None:
     """Fail loudly when generated compatible nonmates violate printed safety."""
     from .geometry_validation import wrong_fit_report
@@ -330,9 +385,14 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
     """Generate the canonical 5 by 6 portrait geometry."""
     seed_text = str(seed)
     ox, oy = GRID_ORIGIN_MM
+    scale = GLOBAL_GEOMETRY_SCALE
+    cell_width = CELL_WIDTH_MM * scale
+    cell_height = CELL_HEIGHT_MM * scale
+    page_width = SCENE_WIDTH_MM * scale
+    page_height = SCENE_HEIGHT_MM * scale
     pieces = tuple(
         PieceRecord(f"P:{row}:{column}", row, column,
-                    Point(_q(ox + column * CELL_WIDTH_MM), _q(oy + row * CELL_HEIGHT_MM)),
+                    Point(_q(ox + column * cell_width), _q(oy + row * cell_height)),
                     (f"H:{row}:{column}", f"V:{row}:{column + 1}",
                      f"H:{row + 1}:{column}", f"V:{row}:{column}"))
         for row in range(ROWS) for column in range(COLUMNS)
@@ -342,31 +402,47 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
     v_ids = tuple(f"V:{row}:{column}" for row in range(ROWS) for column in range(1, COLUMNS))
     h_codes = dict(zip(h_ids, _select_codebook(seed_text, "H", len(h_ids))))
     v_codes = dict(zip(v_ids, _select_codebook(seed_text, "V", len(v_ids))))
+    legacy_h_codes = dict(zip(h_ids, _select_schema4_codebook(seed_text, "H", len(h_ids))))
+    legacy_v_codes = dict(zip(v_ids, _select_schema4_codebook(seed_text, "V", len(v_ids))))
     for row in range(ROWS + 1):
         for column in range(COLUMNS):
-            start = Point(_q(ox + column * CELL_WIDTH_MM), _q(oy + row * CELL_HEIGHT_MM))
-            end = Point(_q(start.x + CELL_WIDTH_MM), start.y)
+            start = Point(_q(ox + column * cell_width), _q(oy + row * cell_height))
+            end = Point(_q(start.x + cell_width), start.y)
             interior = 0 < row < ROWS
             a = f"P:{row - 1}:{column}" if interior else None
             b = f"P:{row}:{column}" if interior else None
             edge_id = f"H:{row}:{column}"
-            segments, params = (_connector(seed_text, edge_id, "H", start, end, h_codes[edge_id])
+            legacy_depth = (
+                _schema4_printed_depth(seed_text, edge_id, legacy_h_codes[edge_id])
+                if interior else 0.0
+            )
+            segments, params = (_connector(
+                seed_text, edge_id, "H", start, end, h_codes[edge_id], legacy_depth,
+                legacy_h_codes[edge_id],
+            )
                                 if interior else (_straight(start, end), None))
             edges.append(EdgeRecord(edge_id, "H", start, end, segments, a, b, interior, params))
     for row in range(ROWS):
         for column in range(COLUMNS + 1):
-            start = Point(_q(ox + column * CELL_WIDTH_MM), _q(oy + row * CELL_HEIGHT_MM))
-            end = Point(start.x, _q(start.y + CELL_HEIGHT_MM))
+            start = Point(_q(ox + column * cell_width), _q(oy + row * cell_height))
+            end = Point(start.x, _q(start.y + cell_height))
             interior = 0 < column < COLUMNS
             a = f"P:{row}:{column - 1}" if interior else None
             b = f"P:{row}:{column}" if interior else None
             edge_id = f"V:{row}:{column}"
-            segments, params = (_connector(seed_text, edge_id, "V", start, end, v_codes[edge_id])
+            legacy_depth = (
+                _schema4_printed_depth(seed_text, edge_id, legacy_v_codes[edge_id])
+                if interior else 0.0
+            )
+            segments, params = (_connector(
+                seed_text, edge_id, "V", start, end, v_codes[edge_id], legacy_depth,
+                legacy_v_codes[edge_id],
+            )
                                 if interior else (_straight(start, end), None))
             edges.append(EdgeRecord(edge_id, "V", start, end, segments, a, b, interior, params))
-    geometry = PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, SCENE_WIDTH_MM,
-                             SCENE_HEIGHT_MM, 1.0, Point(*GRID_ORIGIN_MM), CELL_WIDTH_MM,
-                             CELL_HEIGHT_MM, pieces, tuple(edges))
+    geometry = PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, page_width,
+                             page_height, scale, Point(*GRID_ORIGIN_MM), cell_width,
+                             cell_height, pieces, tuple(edges))
     _require_safe_codebook(geometry)
     return geometry
 def coordinate_fixture(seed: str | int = "friendship-dance") -> dict[str, Point]:

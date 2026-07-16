@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import math
 from typing import Any, Iterable
 from .geometry import (
+    DEPTH_MULTIPLIER,
+    MIN_BROAD_NECK_RATIO,
+    SCHEMA_VERSION,
     NONMATE_CONTIGUOUS_MISMATCH_MIN_MM, NONMATE_NORMAL_MISMATCH_MIN_MM,
     NONMATE_RMS_MIN_MM, SAMPLE_STEP_MM, CubicSegment, EdgeRecord, Point, PuzzleGeometry,
     piece_boundary_edges, piece_bounds, reverse_edge,
@@ -133,14 +136,16 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
     issues: list[ValidationIssue] = []
     checks = ["topology", "reversal", "quantization", "piece-envelope", "closure",
               "self-intersection", "union-overlap", "area"]
+    if geometry.schema_version != SCHEMA_VERSION:
+        issues.append(ValidationIssue("schema", "geometry schema version is stale"))
     if (geometry.columns, geometry.rows) != (PUZZLE_COLUMNS, PUZZLE_ROWS):
         issues.append(ValidationIssue("grid", "geometry must be a 5-column by 6-row grid"))
     if len(geometry.pieces) != 30:
         issues.append(ValidationIssue("pieces", "geometry must contain exactly 30 pieces"))
     if len(geometry.interior_edges) != 49 or len(geometry.exterior_edges) != 22:
         issues.append(ValidationIssue("edges", "geometry must contain 49 interior and 22 exterior edges"))
-    if geometry.scale_mm_per_unit != 1.0:
-        issues.append(ValidationIssue("scale", "all geometry must use one zero-rotation physical scale"))
+    if not 0 < geometry.scale_mm_per_unit <= 1.0:
+        issues.append(ValidationIssue("scale", "geometry requires one positive global physical scale"))
     if geometry.page_width_mm >= geometry.page_height_mm:
         issues.append(ValidationIssue("scene", "geometry must cover the portrait poster scene"))
     if len(set(geometry.piece_ids)) != len(geometry.pieces) or len(set(geometry.edge_ids)) != len(geometry.edges):
@@ -165,10 +170,10 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
                 issues.append(ValidationIssue("topology", f"{edge.edge_id} lacks two neighbors"))
             elif edge.parameters:
                 parameters = edge.parameters
-                ranges = ((parameters.neck_width_mm, 18.0, 22.0, "neck"),
-                          (parameters.depth_mm, 5.0, 30.0, "depth"),
-                          (parameters.bulb_width_mm, 35.0, 42.0, "bulb"),
-                          (parameters.bulb_radius_mm, 6.0, 10.0, "radius"))
+                edge_length = _distance(edge.start, edge.end)
+                ranges = ((parameters.neck_width_mm, edge_length * MIN_BROAD_NECK_RATIO, edge_length, "neck"),
+                          (parameters.depth_mm, 0.5, 30.0, "depth"),
+                          (parameters.bulb_radius_mm, 3.0, edge_length, "radius"))
                 for value, lower, upper, label in ranges:
                     if not lower <= value <= upper:
                         issues.append(ValidationIssue("connector",
@@ -176,6 +181,15 @@ def validate_geometry(geometry: PuzzleGeometry, *, strict: bool = False,
                 if parameters.bulb_width_mm <= parameters.neck_width_mm:
                     issues.append(ValidationIssue("connector",
                                                   f"{edge.edge_id} bulb must be wider than its neck"))
+                if parameters.printed_depth_mm < DEPTH_MULTIPLIER * 0.5 - 0.01:
+                    issues.append(ValidationIssue("connector",
+                                                  f"{edge.edge_id} printed depth is not doubled"))
+                if parameters.printed_neck_width_mm < edge_length * MIN_BROAD_NECK_RATIO:
+                    issues.append(ValidationIssue("connector",
+                                                  f"{edge.edge_id} printed neck is not broad"))
+                if parameters.min_curvature_radius_mm < 3.0 or not parameters.cusp_free:
+                    issues.append(ValidationIssue("connector",
+                                                  f"{edge.edge_id} is not craft-cuttable"))
         for segment in edge.segments:
             points = (segment.p0, segment.p1, segment.p2, segment.p3)
             if any(

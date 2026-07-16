@@ -106,7 +106,7 @@ def verify_geometry_report(report: Any, *, expected_pieces: int = 30,
             data = json.loads(_bytes(report).decode("utf-8"))
         else:
             data = dict(report)
-        if data.get("schema_version") != 1:
+        if data.get("schema_version") != 2:
             errors.append("geometry report schema is unsupported")
         if data.get("piece_count") != expected_pieces:
             errors.append("geometry report piece count is incorrect")
