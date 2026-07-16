@@ -59,6 +59,7 @@ from friendship_dance_puzzle.images import (
     normalize_png,
 )
 from friendship_dance_puzzle.poster import (
+    caption_anchor,
     caption_rects,
     compose_poster,
     fixture_occurrence_assets,
@@ -607,6 +608,12 @@ def test_poster_content_and_fixture_pdf() -> None:
         bounds = fredoka.getbbox(caption)
         assert bounds[3] - bounds[1] <= 34
         assert 40 - (bounds[3] - bounds[1]) >= 6
+    for placement in poster.geometry.figures:
+        caption_width = fredoka.getbbox(placement.caption)[2]
+        anchor_x, anchor = caption_anchor(placement)
+        left = anchor_x - caption_width if anchor == "end" else anchor_x - caption_width / 2
+        right = anchor_x if anchor == "end" else anchor_x + caption_width / 2
+        assert 0 <= left <= right <= poster.geometry.size.width_mm
     title_bounds = ImageFont.truetype(
         str(files("friendship_dance_puzzle").joinpath("data", "fonts", "Fredoka-Variable.ttf")),
         96,

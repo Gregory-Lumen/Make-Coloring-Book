@@ -609,6 +609,12 @@ def caption_rects(
     )
 
 
+def caption_anchor(placement: FigurePlacement) -> tuple[float, str]:
+    """Use natural caption metrics without clipping the outer portrait columns."""
+    centre = placement.rect.x_mm + placement.rect.width_mm / 2
+    return (centre, "end") if placement.column == 2 else (centre, "middle")
+
+
 def _svg(
     composition_manifest: PosterManifest,
     assets: tuple[OccurrenceAsset, ...],
@@ -644,8 +650,9 @@ def _svg(
                      f'height="{rect.height_mm:g}" preserveAspectRatio="xMidYMid meet" '
                      f'href="data:image/png;base64,{encoded}"/>')
         number_rect, label_rect = caption_rects(placement, geometry.center_seam_mm)
-        parts.append(f'<text x="{placement.rect.x_mm + placement.rect.width_mm / 2:g}" '
-                     f'y="{number_rect.y_mm + 30:g}" text-anchor="end" '
+        caption_x, caption_text_anchor = caption_anchor(placement)
+        parts.append(f'<text x="{caption_x:g}" '
+                     f'y="{number_rect.y_mm + 30:g}" text-anchor="{caption_text_anchor}" '
                      'fill="white" stroke="black" stroke-width="1.5" stroke-linejoin="round" '
                      'paint-order="stroke fill" font-family="Fredoka" '
                      f'font-size="{CAPTION_FONT_SIZE_MM:g}" font-weight="600">'
@@ -885,9 +892,10 @@ def render_preview_png(
             )
         image.paste(figure, (round(placement.x_mm * scale_x), round(placement.y_mm * scale_y)))
         number_rect, label_rect = caption_rects(placement, poster.geometry.center_seam_mm)
+        caption_x, caption_text_anchor = caption_anchor(placement)
         draw.text(
             (
-                round((placement.rect.x_mm + placement.rect.width_mm / 2) * scale_x),
+                round(caption_x * scale_x),
                 round((number_rect.y_mm + number_rect.height_mm / 2) * scale_y),
             ),
             placement.caption,
@@ -895,7 +903,7 @@ def render_preview_png(
             stroke_width=round(1.5 * font_scale),
             stroke_fill=0,
             font=text_font,
-            anchor="rm",
+            anchor="rm" if caption_text_anchor == "end" else "mm",
         )
     stream = BytesIO()
     image.point(lambda value: 255 if value >= POSTER_THRESHOLD else 0, mode="1").save(
