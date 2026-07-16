@@ -41,13 +41,15 @@ POSTER_PIXELS_PER_MM = 10
 POSTER_REVIEW_WIDTH_PX = int(POSTER_WIDTH_MM * POSTER_PIXELS_PER_MM)
 POSTER_REVIEW_HEIGHT_PX = int(POSTER_HEIGHT_MM * POSTER_PIXELS_PER_MM)
 POSTER_THRESHOLD = 200
-MIN_EFFECTIVE_PPI = 240
+MIN_EFFECTIVE_PPI = 180
 Image.MAX_IMAGE_PIXELS = max(
     Image.MAX_IMAGE_PIXELS or 0,
     POSTER_REVIEW_WIDTH_PX * POSTER_REVIEW_HEIGHT_PX,
 )
-MAX_FIGURE_WIDTH_MM = 220.0
-MAX_FOREGROUND_HEIGHT_MM = 180.0
+MAX_FIGURE_WIDTH_MM = 145.0
+MAX_FOREGROUND_HEIGHT_MM = 165.0
+TITLE_FONT_SIZE_MM = 96.0
+CAPTION_FONT_SIZE_MM = 36.0
 MOTIF_PATHS: tuple[tuple[str, str], ...] = ()
 
 
@@ -113,6 +115,9 @@ class PhysicalRect:
     y = property(lambda self: self.y_mm)
     width = property(lambda self: self.width_mm)
     height = property(lambda self: self.height_mm)
+
+
+TITLE_LINE_BOX = PhysicalRect(35.0, 40.0, 780.0, 120.0)
 
 
 INSTRUCTION_TEXTS: tuple[tuple[str, str, PhysicalRect, int], ...] = ()
@@ -522,12 +527,8 @@ def _make_geometry(
         ),
     )
     max_ink_width = max(common_ink_height * ratio for ratio in ratios.values())
-    column_left, column_right = 150.0, size.width_mm - 150.0
-    column_pitch = (column_right - column_left) / 2
-    column_centres = tuple(column_left + column_pitch * index for index in range(3))
-    baseline_top, baseline_bottom = 300.0, size.height_mm - 110.0
-    row_pitch = (baseline_bottom - baseline_top) / 4
-    baselines = tuple(baseline_top + row_pitch * index for index in range(5))
+    column_centres = (142.0, 425.0, 708.0)
+    figure_tops = tuple(186.0 + 253.0 * index for index in range(5))
     figures: list[FigurePlacement] = []
     poses = {p.move: p for p in spec.poses}
     for index, occurrence in enumerate(spec.occurrences):
@@ -536,7 +537,7 @@ def _make_geometry(
         figure_width = figure_height * ratios[occurrence.occurrence]
         rect = PhysicalRect(
             column_centres[column] - figure_width / 2,
-            baselines[row] - figure_height,
+            figure_tops[row],
             figure_width,
             figure_height,
         )
@@ -548,7 +549,7 @@ def _make_geometry(
             profile_id=profile_id))
     return PosterGeometry(
         size, preliminary, tuple(figures),
-        PhysicalRect(60.0, 24.0, size.width_mm - 120.0, 140.0),
+        TITLE_LINE_BOX,
         _border_rects(size),
         seam, 0.0, common_ink_height, max_ink_width)
 
@@ -601,7 +602,7 @@ def caption_rects(
 ) -> tuple[PhysicalRect, PhysicalRect]:
     _ = center_seam_mm
     centre = placement.rect.x_mm + placement.rect.width_mm / 2
-    rect = PhysicalRect(centre - 105.0, placement.rect.bottom_mm + 8.0, 210.0, 24.0)
+    rect = PhysicalRect(centre - 130.0, placement.rect.bottom_mm + 10.0, 260.0, 40.0)
     return (
         rect,
         rect,
@@ -629,9 +630,12 @@ def _svg(
             f'height="{rect.height_mm:g}" preserveAspectRatio="xMidYMid meet" '
             f'href="data:image/png;base64,{encoded}"/>'
         )
-    parts.append(f'<text x="{size.width_mm / 2:g}" y="112" text-anchor="middle" fill="white" stroke="black" '
-                'stroke-width="2.5" paint-order="stroke" font-family="Fredoka" '
-                'font-size="54" font-weight="700">Friendship Dance!</text>')
+    parts.append(
+        f'<text x="{size.width_mm / 2:g}" y="130" text-anchor="middle" fill="white" '
+        'stroke="black" stroke-width="3" stroke-linejoin="round" '
+        'paint-order="stroke fill" font-family="Fredoka" '
+        f'font-size="{TITLE_FONT_SIZE_MM:g}" font-weight="600">Friendship Dance!</text>'
+    )
     for placement in geometry.figures:
         asset = asset_by_occurrence[placement.display_occurrence]
         rect = placement.rect
@@ -640,11 +644,12 @@ def _svg(
                      f'height="{rect.height_mm:g}" preserveAspectRatio="xMidYMid meet" '
                      f'href="data:image/png;base64,{encoded}"/>')
         number_rect, label_rect = caption_rects(placement, geometry.center_seam_mm)
-        parts.append(f'<text x="{(number_rect.x_mm + label_rect.right_mm) / 2:g}" '
-                     f'y="{number_rect.bottom_mm:g}" text-anchor="middle" '
-                     f'textLength="{label_rect.width_mm:g}" lengthAdjust="spacingAndGlyphs" '
-                     f'fill="black" font-family="Atkinson Hyperlegible" '
-                     f'font-size="28" font-weight="700">{html.escape(placement.caption)}</text>')
+        parts.append(f'<text x="{placement.rect.x_mm + placement.rect.width_mm / 2:g}" '
+                     f'y="{number_rect.y_mm + 30:g}" text-anchor="end" '
+                     'fill="white" stroke="black" stroke-width="1.5" stroke-linejoin="round" '
+                     'paint-order="stroke fill" font-family="Fredoka" '
+                     f'font-size="{CAPTION_FONT_SIZE_MM:g}" font-weight="600">'
+                     f'{html.escape(placement.caption)}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -717,6 +722,9 @@ def compose_poster(
         "resample": "lanczos",
         "dither": "none",
         "minimum_effective_ppi": MIN_EFFECTIVE_PPI,
+        "title_font_size_mm": TITLE_FONT_SIZE_MM,
+        "caption_font_size_mm": CAPTION_FONT_SIZE_MM,
+        "caption_horizontal_scale": 1.0,
         "fonts": [
             {"path": path, "sha256": sha256_bytes((repository / path).read_bytes())}
             for path in font_paths
@@ -834,11 +842,12 @@ def render_preview_png(
     font_scale = min(scale_x, scale_y)
     font_dir = files("friendship_dance_puzzle").joinpath("data", "fonts")
     title_font = ImageFont.truetype(
-        str(font_dir.joinpath("Fredoka-Variable.ttf")), max(1, round(54 * font_scale))
+        str(font_dir.joinpath("Fredoka-Variable.ttf")),
+        max(1, round(TITLE_FONT_SIZE_MM * font_scale)),
     )
     text_font = ImageFont.truetype(
         str(font_dir.joinpath("Fredoka-Variable.ttf")),
-        max(1, round(28 * font_scale)),
+        max(1, round(CAPTION_FONT_SIZE_MM * font_scale)),
     )
     draw = ImageDraw.Draw(image)
     motifs = {motif.asset_id: motif for motif in poster.motifs}
@@ -851,8 +860,18 @@ def render_preview_png(
                 Image.Resampling.LANCZOS,
             )
         image.paste(symbol, (round(rect.x_mm * scale_x), round(rect.y_mm * scale_y)))
-    draw.text((width_px // 2, round(112 * scale_y)), POSTER_TITLE, fill=255, stroke_width=8,
-              stroke_fill=0, font=title_font, anchor="mm")
+    draw.text(
+        (
+            width_px // 2,
+            round((TITLE_LINE_BOX.y_mm + TITLE_LINE_BOX.height_mm / 2) * scale_y),
+        ),
+        POSTER_TITLE,
+        fill=255,
+        stroke_width=round(3 * font_scale),
+        stroke_fill=0,
+        font=title_font,
+        anchor="mm",
+    )
     assets = {asset.occurrence: asset for asset in poster.assets}
     for placement in poster.geometry.figures:
         asset = assets[placement.display_occurrence]
@@ -866,28 +885,17 @@ def render_preview_png(
             )
         image.paste(figure, (round(placement.x_mm * scale_x), round(placement.y_mm * scale_y)))
         number_rect, label_rect = caption_rects(placement, poster.geometry.center_seam_mm)
-        caption_width = round(label_rect.width_mm * scale_x)
-        caption_height = round(label_rect.height_mm * scale_y)
-        caption = Image.new("L", (caption_width, caption_height), 255)
-        caption_draw = ImageDraw.Draw(caption)
-        text_box = caption_draw.textbbox((0, 0), placement.caption, font=text_font)
-        native_width = max(1, text_box[2] - text_box[0])
-        native = Image.new("L", (native_width + 4, caption_height), 255)
-        native_draw = ImageDraw.Draw(native)
-        native_draw.text(
-            (native.width // 2, caption_height // 2),
+        draw.text(
+            (
+                round((placement.rect.x_mm + placement.rect.width_mm / 2) * scale_x),
+                round((number_rect.y_mm + number_rect.height_mm / 2) * scale_y),
+            ),
             placement.caption,
-            fill=0,
+            fill=255,
+            stroke_width=round(1.5 * font_scale),
+            stroke_fill=0,
             font=text_font,
-            anchor="mm",
-        )
-        caption.paste(
-            native.resize((caption_width, caption_height), Image.Resampling.LANCZOS),
-            (0, 0),
-        )
-        image.paste(
-            caption,
-            (round(label_rect.x_mm * scale_x), round(label_rect.y_mm * scale_y)),
+            anchor="rm",
         )
     stream = BytesIO()
     image.point(lambda value: 255 if value >= POSTER_THRESHOLD else 0, mode="1").save(

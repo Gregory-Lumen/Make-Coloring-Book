@@ -177,14 +177,14 @@ class FixtureDanceBackend:
         cy = 650 + (digest[1] - 128) // 3
         radius = 120 + digest[2] % 100
         draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=0)
-        draw.line((cx, cy + radius, cx - 100, 1190), fill=0, width=34)
-        draw.line((cx, cy + radius, cx + 100, 1190), fill=0, width=34)
-        arm = 250 + digest[3] % 180
+        draw.line((cx, cy + radius, cx - 70, 1190), fill=0, width=34)
+        draw.line((cx, cy + radius, cx + 70, 1190), fill=0, width=34)
+        arm = 130 + digest[3] % 90
         draw.line((cx, cy + 120, cx - arm, cy + 300), fill=0, width=30)
         draw.line((cx, cy + 120, cx + arm, cy + 300), fill=0, width=30)
         if edit:
             offset = digest[4] % 90
-            draw.arc((260 + offset, 1040, 760 + offset, 1430), 180, 360,
+            draw.arc((360 + offset, 1040, 660 + offset, 1360), 180, 360,
                      fill=0, width=24)
         output = BytesIO()
         image.save(output, format="PNG", optimize=False, compress_level=9)

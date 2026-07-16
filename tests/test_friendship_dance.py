@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 import friendship_dance_puzzle.images as image_module
 from friendship_dance_puzzle.approvals import (
@@ -59,6 +59,7 @@ from friendship_dance_puzzle.images import (
     normalize_png,
 )
 from friendship_dance_puzzle.poster import (
+    caption_rects,
     compose_poster,
     fixture_occurrence_assets,
     render_preview_png,
@@ -581,17 +582,42 @@ def test_poster_content_and_fixture_pdf() -> None:
         "threshold": 200,
         "resample": "lanczos",
         "dither": "none",
-        "minimum_effective_ppi": 240,
+        "minimum_effective_ppi": 180,
+        "title_font_size_mm": 96.0,
+        "caption_font_size_mm": 36.0,
+        "caption_horizontal_scale": 1.0,
         "fonts": poster.manifest.render_metadata["fonts"],
     }
     assert all(item["sha256"] for item in poster.manifest.render_metadata["fonts"])
     assert min(
         min(1024 * 25.4 / placement.rect.width_mm, 1536 * 25.4 / placement.rect.height_mm)
         for placement in poster.geometry.figures
-    ) >= 240
+    ) >= 180
+    assert 164.5 <= poster.geometry.common_ink_height_mm <= 165.5
+    assert poster.geometry.figures[0].rect.y_mm == 186.0
+    assert all(
+        next_placement.rect.y_mm - caption_rects(placement, poster.geometry.center_seam_mm)[1].bottom_mm <= 45
+        for placement, next_placement in zip(poster.geometry.figures, poster.geometry.figures[3:])
+    )
+    fredoka = ImageFont.truetype(
+        str(files("friendship_dance_puzzle").joinpath("data", "fonts", "Fredoka-Variable.ttf")),
+        36,
+    )
+    for caption in ("4 Frog", "3 Strong", "11 Hug"):
+        bounds = fredoka.getbbox(caption)
+        assert bounds[3] - bounds[1] <= 34
+        assert 40 - (bounds[3] - bounds[1]) >= 6
+    title_bounds = ImageFont.truetype(
+        str(files("friendship_dance_puzzle").joinpath("data", "fonts", "Fredoka-Variable.ttf")),
+        96,
+    ).getbbox("Friendship Dance!")
+    assert title_bounds[3] - title_bounds[1] >= 85
+    assert title_bounds[2] - title_bounds[0] <= 780
     assert 'stroke="black"' in poster.svg
     assert ">01<" not in poster.svg
     assert ">1 Stomp<" in poster.svg
+    assert "textLength" not in poster.svg
+    assert "lengthAdjust" not in poster.svg
     assert tuple(item.text for item in poster.manifest.text_items) == (
         "Friendship Dance!",
         *tuple(f"{index} {move_label(move)}" for index, move in enumerate(MOVE_ORDER, 1)),

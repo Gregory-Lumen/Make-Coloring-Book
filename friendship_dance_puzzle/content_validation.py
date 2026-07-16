@@ -21,6 +21,7 @@ from .poster import (
     PosterComposition,
     PosterSize,
     SemanticMask,
+    caption_rects,
 )
 from .spec import MOVE_ORDER, build_spec, move_label, validate_spec
 
@@ -135,6 +136,17 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
         errors.append("middle figure column is not centered on the seam")
     if len({round(placement.rect.height_mm, 6) for placement in geometry.figures}) != 1:
         errors.append("figures do not share one common foreground height")
+    if not 164.5 <= geometry.common_ink_height_mm <= 165.5:
+        errors.append("common foreground height must be 165mm plus or minus 0.5mm")
+    if geometry.figures[0].rect.y_mm != 186.0:
+        errors.append("first figure row must start at 186mm")
+    if geometry.figures[-1].rect.bottom_mm > 1363.5:
+        errors.append("last figure row exceeds the portrait layout bound")
+    for first, second in zip(geometry.figures, geometry.figures[3:]):
+        _, first_caption = caption_rects(first, geometry.center_seam_mm)
+        if second.rect.y_mm - first_caption.bottom_mm > 45.0:
+            errors.append("inter-row content gap exceeds 45mm")
+            break
     expected_captions = tuple(f"{item.occurrence} {move_label(item.move)}" for item in build_spec().occurrences)
     texts = tuple(item.text for item in manifest.text_items)
     if (
@@ -156,6 +168,8 @@ def _structural_errors(poster: PosterComposition) -> list[str]:
         errors.append("poster render metadata is invalid")
     if len(metadata.get("fonts", ())) != 2:
         errors.append("poster font provenance is incomplete")
+    if metadata.get("caption_font_size_mm") != 36.0 or metadata.get("title_font_size_mm") != 96.0:
+        errors.append("poster natural typography metadata is invalid")
     expected_mapping = {
         sequence: 10 if sequence == 3 else 3 if sequence == 10 else sequence
         for sequence in range(1, 16)

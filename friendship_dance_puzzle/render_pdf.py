@@ -226,7 +226,7 @@ def _draw_poster(
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(0.7 * MM)
     _scene_text(
-        canvas, composition.geometry.size.width_mm / 2, 112.0, "Friendship Dance!", 54.0,
+        canvas, composition.geometry.size.width_mm / 2, 130.0, "Friendship Dance!", 120.0,
         origin_x, origin_y, bounds, string_width, bold=True, centered=True,
     )
     for _, text, rect, rotation in INSTRUCTION_TEXTS:
@@ -267,26 +267,15 @@ def _draw_poster(
         )
         _scene_text(
             canvas,
-            number_rect.x_mm + 19,
-            number_rect.bottom_mm,
+            (number_rect.x_mm + label_rect.right_mm) / 2,
+            number_rect.y_mm + 30,
             placement.caption,
-            28.0,
+            36.0,
             origin_x,
             origin_y,
             bounds,
             string_width,
             centered=True,
-        )
-        _scene_text(
-            canvas,
-            label_rect.x_mm,
-            label_rect.bottom_mm,
-            placement.name,
-            11.0,
-            origin_x,
-            origin_y,
-            bounds,
-            string_width,
         )
 
 
