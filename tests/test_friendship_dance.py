@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 from importlib.resources import files
 import json
+import math
 from pathlib import Path
 import subprocess
 
@@ -30,7 +31,9 @@ from friendship_dance_puzzle.content_validation import validate_content
 from friendship_dance_puzzle.geometry import (
     MIN_BROAD_NECK_RATIO,
     _schema4_printed_depth,
+    apply_manual_h_2_1_rounded_tab_override,
     generate_geometry,
+    piece_boundary_edges,
     reverse_edge,
 )
 from friendship_dance_puzzle.geometry import piece_bounds
@@ -547,6 +550,37 @@ def test_geometry_counts_reversal_and_wrong_fit_contract() -> None:
     assert generate_geometry("friendship-dance").edge(
         "H:3:3"
     ).parameters.candidate_id == 28
+
+
+def test_manual_h_2_1_override_is_symmetric_and_changes_no_other_edge() -> None:
+    baseline = generate_geometry(enforce_nonmate_safety=False)
+    candidate = apply_manual_h_2_1_rounded_tab_override(baseline)
+    target = candidate.edge("H:2:1")
+
+    assert len(candidate.pieces) == 30
+    assert target.parameters.shape_code == "manual-rounded-tab-H-2-1"
+    assert target.parameters.printed_depth_mm == 22.0
+    assert target.parameters.printed_neck_width_mm == 84.0
+    assert all(
+        before.as_dict() == after.as_dict()
+        for before, after in zip(baseline.edges, candidate.edges)
+        if before.edge_id != "H:2:1"
+    )
+    bottom = next(
+        edge for edge in piece_boundary_edges(candidate, "P:1:1")
+        if edge.edge_id == "H:2:1"
+    )
+    top = next(
+        edge for edge in piece_boundary_edges(candidate, "P:2:1")
+        if edge.edge_id == "H:2:1"
+    )
+    assert bottom.segments == tuple(
+        segment.reversed() for segment in reversed(top.segments)
+    )
+    points = sample_edge(target, step_mm=0.25)
+    assert max(point.y for point in points) - target.start.y == pytest.approx(22.0)
+    assert all(math.isfinite(value) for point in points for value in (point.x, point.y))
+    assert all(first.x <= second.x for first, second in zip(points, points[1:]))
 
 
 @pytest.mark.parametrize("seed", [f"stress-{index}" for index in range(20)])

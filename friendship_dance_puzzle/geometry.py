@@ -1,6 +1,6 @@
 """Deterministic, millimetre-space geometry for the Friendship Dance puzzle."""
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
@@ -32,6 +32,10 @@ POLARITY_FLIPS: frozenset[str] = frozenset()
 # Preserve physical core content under the approved portrait poster while
 # retaining the maximin nonmate safety contract.
 CODE_OVERRIDES: Mapping[str, int] = {"H:3:3": 28}
+MANUAL_H_2_1_EDGE_ID = "H:2:1"
+MANUAL_H_2_1_OVERRIDE_REASON = (
+    "Make the schema-5 P:1:1/P:2:1 shared edge visibly internal for manual review."
+)
 def _q(value: float) -> float:
     return round(float(value) * 100.0) / 100.0
 def _u(seed: str | int, edge: str, candidate: int, parameter: str) -> float:
@@ -387,7 +391,8 @@ def _require_safe_codebook(geometry: PuzzleGeometry) -> None:
     )
 
 
-def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
+def generate_geometry(seed: str | int = "friendship-dance", *,
+                      enforce_nonmate_safety: bool = True) -> PuzzleGeometry:
     """Generate the canonical 5 by 6 portrait geometry."""
     seed_text = str(seed)
     ox, oy = GRID_ORIGIN_MM
@@ -452,8 +457,65 @@ def generate_geometry(seed: str | int = "friendship-dance") -> PuzzleGeometry:
     geometry = PuzzleGeometry(SCHEMA_VERSION, seed_text, COLUMNS, ROWS, page_width,
                              page_height, scale, Point(*GRID_ORIGIN_MM), cell_width,
                              cell_height, pieces, tuple(edges))
-    _require_safe_codebook(geometry)
+    if enforce_nonmate_safety:
+        _require_safe_codebook(geometry)
     return geometry
+
+
+def apply_manual_h_2_1_rounded_tab_override(geometry: PuzzleGeometry) -> PuzzleGeometry:
+    """Replace only H:2:1 with a broad, symmetric single rounded tab."""
+    if geometry.schema_version != SCHEMA_VERSION:
+        raise ValueError("manual H:2:1 override requires schema-5 geometry")
+    edge = geometry.edge(MANUAL_H_2_1_EDGE_ID)
+    if (edge.orientation, edge.interior, edge.piece_a, edge.piece_b) != (
+        "H", True, "P:1:1", "P:2:1"
+    ):
+        raise ValueError("manual H:2:1 override requires the canonical shared edge")
+
+    span, depth = 84.0, 22.0
+    half_margin = _q((edge.end.x - edge.start.x - span) / 2.0)
+    left = Point(_q(edge.start.x + half_margin), edge.start.y)
+    middle = Point(_q((edge.start.x + edge.end.x) / 2.0), _q(edge.start.y + depth))
+    right = Point(_q(edge.end.x - half_margin), edge.start.y)
+    segments = (
+        *_straight(edge.start, left),
+        CubicSegment(left, Point(_q(left.x + 12.0), left.y),
+                     Point(_q(middle.x - 18.0), middle.y), middle),
+        CubicSegment(middle, Point(_q(middle.x + 18.0), middle.y),
+                     Point(_q(right.x - 12.0), right.y), right),
+        *_straight(right, edge.end),
+    )
+    parameters = ConnectorParameters(
+        polarity=1,
+        shape_code="manual-rounded-tab-H-2-1",
+        neck_width_mm=span,
+        depth_mm=depth,
+        bulb_width_mm=96.0,
+        bulb_radius_mm=12.0,
+        asymmetry_mm=0.0,
+        candidate_id=0,
+        center_offset_mm=0.0,
+        left_lobe_width_mm=42.0,
+        right_lobe_width_mm=42.0,
+        left_shoulder_mm=12.0,
+        right_shoulder_mm=12.0,
+        printed_depth_mm=depth,
+        printed_neck_width_mm=span,
+        min_curvature_radius_mm=12.0,
+        cusp_free=True,
+        legacy_candidate_id=edge.parameters.legacy_candidate_id if edge.parameters else 0,
+        legacy_printed_depth_mm=(
+            edge.parameters.legacy_printed_depth_mm if edge.parameters else 0.0
+        ),
+    )
+    replacement = replace(edge, segments=segments, parameters=parameters)
+    return replace(
+        geometry,
+        edges=tuple(
+            replacement if item.edge_id == MANUAL_H_2_1_EDGE_ID else item
+            for item in geometry.edges
+        ),
+    )
 def coordinate_fixture(seed: str | int = "friendship-dance") -> dict[str, Point]:
     """Return stable top-left coordinates, useful for renderer fixtures."""
     return {piece.piece_id: piece.top_left for piece in generate_geometry(seed).pieces}
