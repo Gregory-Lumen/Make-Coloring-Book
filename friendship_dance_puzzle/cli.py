@@ -634,8 +634,13 @@ def _pdf(args: argparse.Namespace) -> int:
     composition = deserialize_poster(
         (root / "poster.json").read_text(encoding="utf-8")
     )
-    pdf = build_pdf(review, composition)
-    _write_once(root / "friendship-dance.pdf", pdf)
+    pdf = build_pdf(
+        review,
+        composition,
+        approved_poster_png=(root / "poster.png").read_bytes(),
+    )
+    writer = _write_explicit if args.refresh else _write_once
+    writer(root / "friendship-dance.pdf", pdf)
     manifest = make_asset_manifest(
         "pdf-v1",
         (
@@ -651,7 +656,7 @@ def _pdf(args: argparse.Namespace) -> int:
         api_version="offline",
         normalizer_version="pdf-v1",
     )
-    _write_manifest(root, "pdf-manifest.json", manifest)
+    _write_manifest(root, "pdf-manifest.json", manifest, replace=args.refresh)
     publish_stage(root, "pdf", "pdf-manifest.json", manifest)
     print("PDF ready")
     return 0
@@ -804,6 +809,12 @@ def _parser() -> argparse.ArgumentParser:
                 "--refresh",
                 action="store_true",
                 help="Explicitly rebuild and republish current unapproved review artifacts.",
+            )
+        if name == "build-pdf":
+            command.add_argument(
+                "--refresh",
+                action="store_true",
+                help="Explicitly replace and republish the final PDF.",
             )
         if name == "formalize-manual-h-2-1":
             command.add_argument("--candidate-dir", type=Path, required=True)

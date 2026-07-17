@@ -74,7 +74,12 @@ from friendship_dance_puzzle.poster import (
     render_preview_png,
 )
 from friendship_dance_puzzle.render_pdf import build_pdf
-from friendship_dance_puzzle.render_preview import _geometry_records, _render_overlay, make_overlay_review
+from friendship_dance_puzzle.render_preview import (
+    OverlayReview,
+    _geometry_records,
+    _render_overlay,
+    make_overlay_review,
+)
 from friendship_dance_puzzle.spec import (
     BodySupport,
     DanceMove,
@@ -711,6 +716,50 @@ def test_poster_content_and_fixture_pdf() -> None:
             assert bounds is not None
             ink_centre = (left + (bounds[0] + bounds[2]) / 2) / 10
             assert abs(ink_centre - centre) <= 1
+
+
+def test_piece_pages_embed_the_registered_poster_raster() -> None:
+    """Piece content must be the approved poster image, never a second text layout."""
+    from pypdf import PdfReader
+
+    composition = compose_poster(fixture_occurrence_assets())
+    poster = Image.new("RGB", (850, 1458), "white")
+    draw = ImageDraw.Draw(poster)
+    draw.text((16, 24), "Friendship Dance!", fill="black")
+    draw.text((256, 700), "11 Hug", fill="black")
+    png_stream = BytesIO()
+    poster.save(png_stream, "PNG")
+    poster_png = png_stream.getvalue()
+    geometry = generate_geometry("registered-poster", enforce_nonmate_safety=False)
+    review = OverlayReview(
+        poster,
+        _geometry_records(geometry, poster),
+        "poster",
+        "geometry",
+        poster_png,
+        "",
+        poster_png,
+        "{}",
+        "",
+        json.dumps({"physical_metrics": {"common_scale_mm_per_unit": 0.84}}),
+    )
+
+    with pytest.raises(ValueError, match="approved poster raster"):
+        build_pdf(review, composition, approved_poster_png=poster_png)
+    pdf = build_pdf(review, composition)
+    reader = PdfReader(BytesIO(pdf))
+    expected_pixels = poster.tobytes()
+    for page_number in (2, 3, 8, 9, 31):
+        page = reader.pages[page_number - 1]
+        images = [
+            item.image.convert("RGB")
+            for item in page.images
+            if item.image.size == poster.size
+        ]
+        assert len(images) == 1
+        assert images[0].tobytes() == expected_pixels
+        assert "Friendship Dance!" not in (page.extract_text() or "")
+        assert "11 Hug" not in (page.extract_text() or "")
 
 
 def test_overlay_review_uses_visible_review_colors() -> None:

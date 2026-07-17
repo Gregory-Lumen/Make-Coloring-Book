@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from io import BytesIO
 from importlib.resources import files
 import json
@@ -9,17 +10,17 @@ import os
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from .dimensions import (
     A4_PORTRAIT_HEIGHT_MM,
     A4_PORTRAIT_WIDTH_MM,
-    FIGURE_HEIGHT_PX,
-    FIGURE_WIDTH_PX,
     PIECE_AREA_HEIGHT_MM,
     PIECE_AREA_WIDTH_MM,
     PIECE_FOOTER_MM,
     PIECE_SIDE_MARGIN_MM,
 )
-from .poster import INSTRUCTION_TEXTS, PosterComposition, caption_rects
+from .poster import PosterComposition
 from .render_preview import CubicPath, OverlayReview, Piece
 
 MM = 72.0 / 25.4
@@ -31,6 +32,7 @@ FIXED_TITLE = "Friendship Dance - Reference and Cut Pages"
 FONT_REGULAR = "AtkinsonHyperlegible"
 FONT_BOLD = "Fredoka"
 CALIBRATION_LENGTH_POINTS = 50.0 * MM
+APPROVED_POSTER_SHA256 = "627d51f24ab2e0254d71ae77fb2c54ec9d7796a3fdbcb4069dca1377a189ff21"
 
 
 def _reportlab() -> tuple[Any, Any, Any]:
@@ -164,133 +166,26 @@ def _pdf_path(
     return result
 
 
-def _overlaps(
-    left: tuple[float, float, float, float],
-    right: tuple[float, float, float, float],
-) -> bool:
-    return (
-        min(left[2], right[2]) > max(left[0], right[0])
-        and min(left[3], right[3]) > max(left[1], right[1])
-    )
-
-
-def _scene_text(
+def _draw_registered_poster(
     canvas: Any,
-    x_mm: float,
-    y_mm: float,
-    text: str,
-    size_mm: float,
-    origin_x: float,
-    origin_y: float,
-    bounds: tuple[float, float, float, float],
-    string_width: Any,
-    coordinate_scale: float,
-    *,
-    bold: bool = False,
-    centered: bool = False,
-) -> None:
-    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds, coordinate_scale)
-    size = size_mm * coordinate_scale * MM
-    font = FONT_BOLD if bold else FONT_REGULAR
-    if centered:
-        x -= string_width(text, font, size) / 2
-    canvas.setFillColorRGB(0, 0, 0)
-    canvas.setFont(font, size)
-    canvas.drawString(x, y, text)
-
-
-def _scene_vertical_text(
-    canvas: Any,
-    x_mm: float,
-    y_mm: float,
-    text: str,
-    size_mm: float,
-    rotation: int,
+    poster_image: Any,
+    poster_size: tuple[int, int],
     origin_x: float,
     origin_y: float,
     bounds: tuple[float, float, float, float],
     coordinate_scale: float,
 ) -> None:
-    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds, coordinate_scale)
-    canvas.saveState()
-    canvas.translate(x, y)
-    canvas.rotate(rotation)
-    canvas.setFillColorRGB(0, 0, 0)
-    canvas.setFont(FONT_REGULAR, size_mm * coordinate_scale * MM)
-    canvas.drawCentredString(0, 0, text)
-    canvas.restoreState()
-
-
-def _draw_poster(
-    canvas: Any,
-    composition: PosterComposition,
-    image_readers: dict[int, Any],
-    origin_x: float,
-    origin_y: float,
-    bounds: tuple[float, float, float, float],
-    string_width: Any,
-    coordinate_scale: float,
-) -> None:
-    point = lambda x, y: _page_point(
-        x, y, origin_x, origin_y, bounds, coordinate_scale
+    """Draw the single approved poster image at the common scene registration."""
+    width, height = poster_size
+    canvas.drawImage(
+        poster_image,
+        origin_x - bounds[0] * coordinate_scale * MM,
+        origin_y + (bounds[3] - height) * coordinate_scale * MM,
+        width=width * coordinate_scale * MM,
+        height=height * coordinate_scale * MM,
+        preserveAspectRatio=False,
+        mask=None,
     )
-    canvas.setStrokeColorRGB(0, 0, 0)
-    canvas.setLineWidth(0.7 * coordinate_scale * MM)
-    _scene_text(
-        canvas, composition.geometry.size.width_mm / 2, 130.0, "Friendship Dance!", 120.0,
-        origin_x, origin_y, bounds, string_width, coordinate_scale,
-        bold=True, centered=True,
-    )
-    for _, text, rect, rotation in INSTRUCTION_TEXTS:
-        _scene_vertical_text(
-            canvas,
-            rect.x_mm + rect.width_mm / 2,
-            rect.y_mm + rect.height_mm / 2,
-            text,
-            18.0,
-            rotation,
-            origin_x,
-            origin_y,
-            bounds,
-            coordinate_scale,
-        )
-    assets = {asset.occurrence: asset for asset in composition.assets}
-    for placement in composition.geometry.figures:
-        rect = placement.rect
-        rect_bounds = (rect.x_mm, rect.y_mm, rect.right_mm, rect.bottom_mm)
-        if _overlaps(bounds, rect_bounds):
-            asset = assets[placement.display_occurrence]
-            source_ratio = FIGURE_WIDTH_PX / FIGURE_HEIGHT_PX
-            draw_height = min(rect.height_mm, rect.width_mm / source_ratio)
-            draw_width = draw_height * source_ratio
-            draw_x = rect.x_mm + (rect.width_mm - draw_width) / 2
-            draw_y = rect.y_mm + (rect.height_mm - draw_height) / 2
-            x, bottom = point(draw_x, draw_y + draw_height)
-            canvas.drawImage(
-                image_readers[asset.occurrence],
-                x,
-                bottom,
-                width=draw_width * coordinate_scale * MM,
-                height=draw_height * coordinate_scale * MM,
-                preserveAspectRatio=False,
-                mask=None,
-            )
-        number_rect, label_rect = caption_rects(
-            placement, composition.geometry.center_seam_mm
-        )
-        _scene_text(
-            canvas,
-            (number_rect.x_mm + label_rect.right_mm) / 2,
-            number_rect.y_mm + 30,
-            placement.caption,
-            36.0,
-            origin_x,
-            origin_y,
-            bounds,
-            string_width,
-            coordinate_scale,
-            centered=True,
-        )
 
 
 def _reference_page(canvas: Any, review: OverlayReview, image_reader: Any) -> None:
@@ -324,10 +219,8 @@ def _reference_page(canvas: Any, review: OverlayReview, image_reader: Any) -> No
 def _piece_page(
     canvas: Any,
     review: OverlayReview,
-    composition: PosterComposition,
     piece: Piece,
-    image_readers: dict[int, Any],
-    string_width: Any,
+    poster_image: Any,
     number: int,
     coordinate_scale: float,
 ) -> None:
@@ -338,14 +231,13 @@ def _piece_page(
         canvas, piece.path, origin_x, origin_y, bounds, coordinate_scale
     )
     canvas.clipPath(clip, stroke=0, fill=0)
-    _draw_poster(
+    _draw_registered_poster(
         canvas,
-        composition,
-        image_readers,
+        poster_image,
+        review.poster.size,
         origin_x,
         origin_y,
         bounds,
-        string_width,
         coordinate_scale,
     )
     canvas.restoreState()
@@ -393,6 +285,7 @@ def build_pdf(
     review: OverlayReview,
     composition: PosterComposition,
     *,
+    approved_poster_png: bytes | None = None,
     destination: str | os.PathLike[str] | None = None,
 ) -> bytes | Path:
     """Build one deterministic 31-page portrait A4 PDF at one physical scale."""
@@ -415,12 +308,18 @@ def build_pdf(
         raise ValueError("review geometry report lacks a common physical scale") from error
     if not 0 < coordinate_scale <= 1:
         raise ValueError("review geometry scale must be within (0, 1]")
-    Canvas, ImageReader, string_width = _reportlab()
+    if approved_poster_png is None:
+        image = review.poster
+        fallback = BytesIO()
+        image.save(fallback, "PNG")
+        approved_poster_png = fallback.getvalue()
+    elif sha256(approved_poster_png).hexdigest() != APPROVED_POSTER_SHA256:
+        raise ValueError("piece pages require the approved poster raster")
+    Canvas, ImageReader, _ = _reportlab()
     canvas, stream = _prepare(Canvas)
-    image_readers = {
-        asset.occurrence: ImageReader(BytesIO(asset.data))
-        for asset in composition.assets
-    }
+    with Image.open(BytesIO(approved_poster_png)) as source:
+        # Keep the approved monochrome pixels while avoiding ReportLab's RGB expansion.
+        poster_image = ImageReader(source.convert("L"))
     _reference_page(canvas, review, ImageReader)
     canvas.showPage()
     ordered = sorted(
@@ -430,10 +329,8 @@ def build_pdf(
         _piece_page(
             canvas,
             review,
-            composition,
             piece,
-            image_readers,
-            string_width,
+            poster_image,
             number,
             coordinate_scale,
         )
@@ -459,8 +356,14 @@ def render_pdf(
     *,
     review: OverlayReview,
     composition: PosterComposition,
+    approved_poster_png: bytes | None = None,
 ) -> Path:
-    result = build_pdf(review, composition, destination=destination)
+    result = build_pdf(
+        review,
+        composition,
+        approved_poster_png=approved_poster_png,
+        destination=destination,
+    )
     if not isinstance(result, Path):
         raise RuntimeError("PDF publication did not return its destination")
     return result
