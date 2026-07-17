@@ -20,6 +20,7 @@ from .geometry_validation import (
     wrong_fit_report,
 )
 from .render_pdf import CALIBRATION_LENGTH_POINTS
+from .manual_h_2_1_approval import manual_override_record
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,11 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
     wrong_fit = _read(artifact_root, "wrong-fit.csv", errors)
     report_raw = _read(artifact_root, "geometry-report.json", errors)
     try:
+        report_data = json.loads(report_raw)
+    except (UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+        report_data = {}
+    manual_override = manual_override_record(report_data)
+    try:
         image = Image.open(io.BytesIO(overlay))
         if image.width < 1000 or image.height < 600:
             errors.append("overlay PNG is not high resolution")
@@ -165,6 +171,53 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
             errors.append("content heatmap JSON does not cover all pieces")
     except (UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         errors.append(f"content heatmap JSON is invalid: {error}")
+    try:
+        if manual_override is not None:
+            if (
+                manual_override.get("edge_id") != "H:2:1"
+                or manual_override.get("other_canonical_edges_byte_identical") is not True
+                or manual_override.get("piece_traversals_exact_reversals") is not True
+                or manual_override.get("approved_candidate_overlay_sha256")
+                != sha256_bytes(overlay)
+            ):
+                errors.append("manual override disclosure is incomplete")
+            if report_data.get("wrong_fit", {}).get("global_recalculation_rerun") is not False:
+                errors.append("manual override waiver does not disclose skipped global wrong-fit analysis")
+        else:
+            _verify_wrong_fit_csv(wrong_fit, root, expected_interior_edges, errors)
+    except (UnicodeError, csv.Error, TypeError, ValueError) as error:
+        errors.append(f"wrong-fit CSV is invalid: {error}")
+    try:
+        report = report_data
+        if not verify_geometry_report(report, expected_pieces=expected_pieces).ok:
+            errors.append("geometry report index is incomplete")
+        if report.get("approval") not in {"pending", "approved"}:
+            errors.append("geometry report approval is invalid")
+        if manual_override is None and report.get("wrong_fit", {}).get("unsafe_nonmate_count") != 0:
+            errors.append("geometry report contains unsafe nonmate fits")
+        if report.get("content_validation", {}).get("valid") is not True:
+            errors.append("geometry report content validation is not valid")
+    except (UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
+        errors.append(f"geometry report is invalid: {error}")
+    pdf_path = root / pdf_name
+    if not pdf_path.is_file():
+        errors.append(f"missing artifact: {pdf_name}")
+        pdf_result = None
+    else:
+        pdf_result = verify_pdf(pdf_path)
+    if pdf_result is not None and not pdf_result.ok:
+        errors.extend(pdf_result.errors)
+    details = {"overlay_sha256": sha256_bytes(overlay),
+               "geometry_report_sha256": sha256_bytes(report_raw),
+               "manual_override": manual_override is not None,
+               "pdf": pdf_result.details if pdf_result is not None else None}
+    return _result(errors, details)
+
+
+def _verify_wrong_fit_csv(
+    wrong_fit: bytes, root: Path, expected_interior_edges: int, errors: list[str]
+) -> None:
+    """Recompute only standard codebook geometry; manual overrides carry a human waiver."""
     try:
         rows = list(csv.DictReader(io.StringIO(wrong_fit.decode("utf-8"))))
         if len(rows) != expected_interior_edges:
@@ -229,30 +282,6 @@ def verify_package(package: str | Path, *, pdf_name: str = "friendship-dance.pdf
             errors.append("wrong-fit CSV cannot be recomputed from geometry")
     except (UnicodeError, csv.Error, TypeError, ValueError) as error:
         errors.append(f"wrong-fit CSV is invalid: {error}")
-    try:
-        report = json.loads(report_raw)
-        if not verify_geometry_report(report, expected_pieces=expected_pieces).ok:
-            errors.append("geometry report index is incomplete")
-        if report.get("approval") not in {"pending", "approved"}:
-            errors.append("geometry report approval is invalid")
-        if report.get("wrong_fit", {}).get("unsafe_nonmate_count") != 0:
-            errors.append("geometry report contains unsafe nonmate fits")
-        if report.get("content_validation", {}).get("valid") is not True:
-            errors.append("geometry report content validation is not valid")
-    except (UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
-        errors.append(f"geometry report is invalid: {error}")
-    pdf_path = root / pdf_name
-    if not pdf_path.is_file():
-        errors.append(f"missing artifact: {pdf_name}")
-        pdf_result = None
-    else:
-        pdf_result = verify_pdf(pdf_path)
-    if pdf_result is not None and not pdf_result.ok:
-        errors.extend(pdf_result.errors)
-    details = {"overlay_sha256": sha256_bytes(overlay),
-               "geometry_report_sha256": sha256_bytes(report_raw),
-               "pdf": pdf_result.details if pdf_result is not None else None}
-    return _result(errors, details)
 
 
 def assert_package(package: str | Path, **kwargs: Any) -> VerificationResult:

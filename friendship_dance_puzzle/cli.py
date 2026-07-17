@@ -59,11 +59,20 @@ from .poster import (
     serialize_poster,
 )
 from .render_pdf import build_pdf
-from .render_preview import make_overlay_review
+from .render_preview import (
+    OverlayReview,
+    _geometry_records,
+    _poster as _load_poster_image,
+    make_overlay_review,
+)
 from .spec import DanceMove, build_spec, validate_spec
 from .content_validation import validate_content
 from .stage_release import publish_stage, verify_stage
 from .verify import verify_package
+from .manual_h_2_1_approval import (
+    formalize_manual_h_2_1_candidate,
+    manual_override_record,
+)
 
 DEFAULT_OUTPUT = Path("output/friendship-dance-puzzle")
 NORMALIZER = "friendship-dance-mode1-v1"
@@ -516,7 +525,11 @@ def _load_geometry(root: Path) -> Any:
         geometry = geometry_from_dict(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise PipelineError(f"geometry artifact is invalid: {path}") from error
-    validate_geometry(geometry, strict=True)
+    report_path = root / "geometry-report.json"
+    if not report_path.is_file() or manual_override_record(
+        json.loads(report_path.read_text(encoding="utf-8"))
+    ) is None:
+        validate_geometry(geometry, strict=True)
     return geometry
 
 
@@ -645,6 +658,24 @@ def _pdf(args: argparse.Namespace) -> int:
 
 
 def _review(root: Path) -> Any:
+    report_path = root / "geometry-report.json"
+    report_raw = report_path.read_bytes()
+    report = json.loads(report_raw)
+    if manual_override_record(report) is not None:
+        poster = _load_poster_image(root / "poster.png")
+        geometry = _load_geometry(root)
+        return OverlayReview(
+            poster,
+            _geometry_records(geometry, poster),
+            report["poster_digest"],
+            report["geometry_digest"],
+            (root / "overlay.png").read_bytes(),
+            (root / "cut-paths.svg").read_text(encoding="utf-8"),
+            (root / "content-heatmap.png").read_bytes(),
+            (root / "content-heatmap.json").read_text(encoding="utf-8"),
+            (root / "wrong-fit.csv").read_text(encoding="utf-8"),
+            report_raw.decode("utf-8"),
+        )
     composition = deserialize_poster(
         (root / "poster.json").read_text(encoding="utf-8")
     )
@@ -658,6 +689,17 @@ def _review(root: Path) -> Any:
         if not path.is_file() or path.read_bytes() != content:
             raise PipelineError(f"approved overlay artifact is stale or tampered: {path}")
     return review
+
+
+def _formalize_manual_override(args: argparse.Namespace) -> int:
+    formalize_manual_h_2_1_candidate(
+        _root(args),
+        args.candidate_dir,
+        args.parent_overlay_dir,
+        source_commit=args.source_commit,
+    )
+    print("Manual H:2:1 geometry and overlay releases ready")
+    return 0
 
 
 def _verify(args: argparse.Namespace) -> int:
@@ -735,7 +777,7 @@ def _parser() -> argparse.ArgumentParser:
         "approve-poster": lambda a: _approve(a, ApprovalStage.POSTER),
         "make-overlay-review": _overlay, "approve-overlay": lambda a: _approve(a, ApprovalStage.OVERLAY),
         "build-pdf": _pdf, "verify": _verify, "generate-geometry": _geometry,
-        "compose-poster": _poster,
+        "compose-poster": _poster, "formalize-manual-h-2-1": _formalize_manual_override,
     }
     for name, handler in handlers.items():
         command = commands.add_parser(name)
@@ -763,6 +805,10 @@ def _parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Explicitly rebuild and republish current unapproved review artifacts.",
             )
+        if name == "formalize-manual-h-2-1":
+            command.add_argument("--candidate-dir", type=Path, required=True)
+            command.add_argument("--parent-overlay-dir", type=Path, required=True)
+            command.add_argument("--source-commit", required=True)
         command.set_defaults(handler=handler)
     canonical = commands.add_parser("generate-canonicals")
     common(canonical, True)

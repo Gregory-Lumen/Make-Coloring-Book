@@ -1,0 +1,1 @@
+{"assets":[{"asset_id":"geometry","media_type":"application/json","path":"geometry.json","role":"geometry","sha256":"6749cb87e94cc7940178c6532b33f763ca781e3a0bb0d50330c130a883ceeac2"}],"provenance":{"api_version":"offline","model":"manual-reviewed-override","normalizer_version":"manual-reviewed-override-v1"},"release_id":"geometry-v1","schema_version":1}

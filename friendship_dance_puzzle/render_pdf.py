@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from importlib.resources import files
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -97,10 +98,12 @@ def _scale_bar(canvas: Any, x: float, y: float) -> None:
     _text(canvas, x, y - 3.5 * MM, "50 mm", 7)
 
 
-def _piece_origin(piece: Piece) -> tuple[float, float, tuple[float, float, float, float]]:
+def _piece_origin(
+    piece: Piece, coordinate_scale: float
+) -> tuple[float, float, tuple[float, float, float, float]]:
     bounds = piece.path.bounds()
-    width = bounds[2] - bounds[0]
-    height = bounds[3] - bounds[1]
+    width = (bounds[2] - bounds[0]) * coordinate_scale
+    height = (bounds[3] - bounds[1]) * coordinate_scale
     if width > PIECE_AREA_WIDTH_MM or height > PIECE_AREA_HEIGHT_MM:
         raise ValueError(
             f"{piece.piece_id} does not fit the annotated portrait A4 envelope"
@@ -119,10 +122,11 @@ def _page_point(
     origin_x: float,
     origin_y: float,
     bounds: tuple[float, float, float, float],
+    coordinate_scale: float,
 ) -> tuple[float, float]:
     return (
-        origin_x + (x - bounds[0]) * MM,
-        origin_y + (bounds[3] - y) * MM,
+        origin_x + (x - bounds[0]) * coordinate_scale * MM,
+        origin_y + (bounds[3] - y) * coordinate_scale * MM,
     )
 
 
@@ -132,6 +136,7 @@ def _pdf_path(
     origin_x: float,
     origin_y: float,
     bounds: tuple[float, float, float, float],
+    coordinate_scale: float,
 ) -> Any:
     result = canvas.beginPath()
     for command in path.commands:
@@ -144,6 +149,7 @@ def _pdf_path(
                 origin_x,
                 origin_y,
                 bounds,
+                coordinate_scale,
             )
             for index in range(0, len(values), 2)
         ]
@@ -178,12 +184,13 @@ def _scene_text(
     origin_y: float,
     bounds: tuple[float, float, float, float],
     string_width: Any,
+    coordinate_scale: float,
     *,
     bold: bool = False,
     centered: bool = False,
 ) -> None:
-    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds)
-    size = size_mm * MM
+    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds, coordinate_scale)
+    size = size_mm * coordinate_scale * MM
     font = FONT_BOLD if bold else FONT_REGULAR
     if centered:
         x -= string_width(text, font, size) / 2
@@ -202,13 +209,14 @@ def _scene_vertical_text(
     origin_x: float,
     origin_y: float,
     bounds: tuple[float, float, float, float],
+    coordinate_scale: float,
 ) -> None:
-    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds)
+    x, y = _page_point(x_mm, y_mm, origin_x, origin_y, bounds, coordinate_scale)
     canvas.saveState()
     canvas.translate(x, y)
     canvas.rotate(rotation)
     canvas.setFillColorRGB(0, 0, 0)
-    canvas.setFont(FONT_REGULAR, size_mm * MM)
+    canvas.setFont(FONT_REGULAR, size_mm * coordinate_scale * MM)
     canvas.drawCentredString(0, 0, text)
     canvas.restoreState()
 
@@ -221,13 +229,17 @@ def _draw_poster(
     origin_y: float,
     bounds: tuple[float, float, float, float],
     string_width: Any,
+    coordinate_scale: float,
 ) -> None:
-    point = lambda x, y: _page_point(x, y, origin_x, origin_y, bounds)
+    point = lambda x, y: _page_point(
+        x, y, origin_x, origin_y, bounds, coordinate_scale
+    )
     canvas.setStrokeColorRGB(0, 0, 0)
-    canvas.setLineWidth(0.7 * MM)
+    canvas.setLineWidth(0.7 * coordinate_scale * MM)
     _scene_text(
         canvas, composition.geometry.size.width_mm / 2, 130.0, "Friendship Dance!", 120.0,
-        origin_x, origin_y, bounds, string_width, bold=True, centered=True,
+        origin_x, origin_y, bounds, string_width, coordinate_scale,
+        bold=True, centered=True,
     )
     for _, text, rect, rotation in INSTRUCTION_TEXTS:
         _scene_vertical_text(
@@ -240,6 +252,7 @@ def _draw_poster(
             origin_x,
             origin_y,
             bounds,
+            coordinate_scale,
         )
     assets = {asset.occurrence: asset for asset in composition.assets}
     for placement in composition.geometry.figures:
@@ -257,8 +270,8 @@ def _draw_poster(
                 image_readers[asset.occurrence],
                 x,
                 bottom,
-                width=draw_width * MM,
-                height=draw_height * MM,
+                width=draw_width * coordinate_scale * MM,
+                height=draw_height * coordinate_scale * MM,
                 preserveAspectRatio=False,
                 mask=None,
             )
@@ -275,6 +288,7 @@ def _draw_poster(
             origin_y,
             bounds,
             string_width,
+            coordinate_scale,
             centered=True,
         )
 
@@ -315,11 +329,14 @@ def _piece_page(
     image_readers: dict[int, Any],
     string_width: Any,
     number: int,
+    coordinate_scale: float,
 ) -> None:
     _page_background(canvas)
-    origin_x, origin_y, bounds = _piece_origin(piece)
+    origin_x, origin_y, bounds = _piece_origin(piece, coordinate_scale)
     canvas.saveState()
-    clip = _pdf_path(canvas, piece.path, origin_x, origin_y, bounds)
+    clip = _pdf_path(
+        canvas, piece.path, origin_x, origin_y, bounds, coordinate_scale
+    )
     canvas.clipPath(clip, stroke=0, fill=0)
     _draw_poster(
         canvas,
@@ -329,9 +346,12 @@ def _piece_page(
         origin_y,
         bounds,
         string_width,
+        coordinate_scale,
     )
     canvas.restoreState()
-    cut = _pdf_path(canvas, piece.path, origin_x, origin_y, bounds)
+    cut = _pdf_path(
+        canvas, piece.path, origin_x, origin_y, bounds, coordinate_scale
+    )
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(0.25 * MM)
     canvas.drawPath(cut, stroke=1, fill=0)
@@ -386,6 +406,15 @@ def build_pdf(
     )
     if review.poster.size != expected_size:
         raise ValueError("review poster and approved composition dimensions differ")
+    try:
+        report = json.loads(review.geometry_report)
+        coordinate_scale = float(
+            report["physical_metrics"]["common_scale_mm_per_unit"]
+        )
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        raise ValueError("review geometry report lacks a common physical scale") from error
+    if not 0 < coordinate_scale <= 1:
+        raise ValueError("review geometry scale must be within (0, 1]")
     Canvas, ImageReader, string_width = _reportlab()
     canvas, stream = _prepare(Canvas)
     image_readers = {
@@ -406,6 +435,7 @@ def build_pdf(
             image_readers,
             string_width,
             number,
+            coordinate_scale,
         )
         canvas.showPage()
     canvas.save()
