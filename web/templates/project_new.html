@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <script src="{{ url_for('static', path='app.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <p class="eyebrow"><a href="/">ChompSaw</a> / new project</p>
+      <section class="hero compact">
+        <h1>{{ title }}</h1>
+        <p class="intro">Choose a product to start its guided artwork and geometry workflow.</p>
+      </section>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <section class="source-grid">
+        <form class="card project-form" method="post" action="{{ url_for('create_project') }}">
+          <h2>Keychain</h2>
+          <p>Start with an image source, then choose artwork and geometry one step at a time.</p>
+          <input type="hidden" name="project_type" value="keychain">
+          <input type="hidden" name="prompt" value="New keychain artwork">
+          <input type="hidden" name="style" value="bold black-and-white coloring-book line art">
+          <input type="hidden" name="width_mm" value="50">
+          <input type="hidden" name="height_mm" value="50">
+          <input type="hidden" name="simplify_tolerance" value="0.002">
+          <input type="hidden" name="padding" value="0">
+          <input type="hidden" name="hole_diameter_mm" value="6">
+          <input type="hidden" name="safe_web_mm" value="2">
+          <button type="submit">Start keychain workflow</button>
+        </form>
+        <form class="card project-form" method="post" action="{{ url_for('create_project') }}">
+          <h2>Standee</h2>
+          <p>Start with artwork, then configure a flat-bottom body and its two-strip triangular stand.</p>
+          <input type="hidden" name="project_type" value="standee">
+          <input type="hidden" name="prompt" value="New standee artwork">
+          <input type="hidden" name="style" value="bold black-and-white coloring-book line art">
+          <input type="hidden" name="width_mm" value="80">
+          <input type="hidden" name="height_mm" value="140">
+          <input type="hidden" name="simplify_tolerance" value="0.002">
+          <input type="hidden" name="padding" value="0">
+          <input type="hidden" name="thickness_mm" value="3">
+          <input type="hidden" name="fit_allowance_mm" value="1">
+          <input type="hidden" name="stand_depth_mm" value="35">
+          <input type="hidden" name="forward_depth_mm" value="10">
+          <input type="hidden" name="strip_height_mm" value="20">
+          <input type="hidden" name="anchor_span_mm" value="30">
+          <input type="hidden" name="rear_overhang_mm" value="5">
+          <input type="hidden" name="border_margin_mm" value="7">
+          <input type="hidden" name="lock_aspect_ratio" value="true">
+          <input type="hidden" name="stand_count" value="auto">
+          <button type="submit">Start standee workflow</button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

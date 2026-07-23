@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <script src="{{ url_for('static', path='app.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <section class="hero" aria-labelledby="page-title">
+        <p class="eyebrow">Local pattern studio</p>
+        <h1 id="page-title">{{ title }}</h1>
+        <p class="intro">
+          Turn a simple idea into a printable coloring-book pattern. Your local
+          workspace is ready for the generation workflow.
+        </p>
+      </section>
+
+      <nav class="actions" aria-label="Primary actions">
+        <a class="button" href="{{ url_for('new_project') }}">New project</a>
+        <a class="button secondary" href="{{ url_for('characters') }}">Character library</a>
+      </nav>
+
+      <section class="workspace" aria-labelledby="workspace-title">
+        <div>
+          <p class="eyebrow">Workspace</p>
+          <h2 id="workspace-title">Start a new pattern</h2>
+          <p class="muted">
+            {{ character_count }} reusable character{% if character_count != 1 %}s{% endif %}
+            are ready for prompt editing.
+          </p>
+          <p><a href="{{ url_for('characters') }}">Manage character library</a></p>
+        </div>
+        <div class="workspace-status" role="status">
+          <span class="status-dot" aria-hidden="true"></span>
+          Web foundation is running
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="projects-title">
+        <h2 id="projects-title">Saved projects</h2>
+        {% if projects %}
+        <ul class="project-list">
+          {% for project in projects %}
+          <li>
+            <input
+              type="checkbox"
+              name="project_ids"
+              value="{{ project.id }}"
+              form="combined-print-form"
+              aria-label="Select {{ project.project_type }} project for combined PDF"
+              {% if not project.assets %}disabled{% endif %}
+            >
+            <div>
+              <a href="{{ url_for('project', project_id=project.id) }}">{{ project.project_type|title }} · {{ project.prompt[:70] }}</a>
+              <span>{{ project.generation }} generation{% if project.generation != 1 %}s{% endif %}</span>
+            </div>
+            <form method="post" action="{{ url_for('delete_project', project_id=project.id) }}" data-confirm="Delete this saved project? This cannot be undone.">
+              <button type="submit" class="danger compact-button">Delete</button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+        <form id="combined-print-form" method="post" action="{{ url_for('combined_project_pdf') }}">
+          <button type="submit">Download selected projects as one PDF</button>
+        </form>
+        {% else %}
+        <p class="muted">No saved projects yet.</p>
+        {% endif %}
+      </section>
+
+      <footer>
+        <a href="/health">View service health</a>
+      </footer>
+    </main>
+  </body>
+</html>
