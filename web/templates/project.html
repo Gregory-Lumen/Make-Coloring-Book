@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if generation_status.state in ["queued", "running"] %}
+    <meta http-equiv="refresh" content="5">
+    {% endif %}
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <script src="{{ url_for('static', path='app.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <p class="eyebrow"><a href="/">ChompSaw</a> / {{ project.project_type }}</p>
+      <section class="hero compact">
+        <h1>{{ title }}</h1>
+        <p class="intro">Project {{ project.id }} · generation {{ project.generation }}</p>
+      </section>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      {% if resolution_error %}<p class="error" role="alert">Prompt error: {{ resolution_error }}</p>{% endif %}
+      {% if resolved %}
+      <p class="success">Resolved characters: {% for character in resolved %}<strong>{{ character.name }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+      {% elif not resolution_error and not generation_status.active %}<p class="muted">Resolved characters: none (zero-character scene).</p>{% endif %}
+      {% if recommendation %}<p class="notice">Automatic recommendation: {{ recommendation }} stand{% if recommendation != 1 %}s{% endif %} for this width. You may override it.</p>{% endif %}
+
+      <section
+        id="generation-progress"
+        class="card progress-panel"
+        aria-labelledby="generation-progress-title"
+        data-status-url="{{ url_for('generation_status', project_id=project.id) }}"
+        data-preview-url="{{ url_for('generation_preview', project_id=project.id) }}"
+        data-project-url="{{ url_for('project', project_id=project.id) }}"
+        data-active="{{ 'true' if generation_status.state in ['queued', 'running'] else 'false' }}"
+        {% if generation_status.state not in ["queued", "running", "failed", "cancelled"] %}hidden{% endif %}
+      >
+        <h2 id="generation-progress-title">Generation progress</h2>
+        <p id="generation-message" role="status" aria-live="polite">{{ generation_status.message }}</p>
+        <div class="progress-row">
+          <progress id="generation-bar" max="100" value="{{ generation_status.percent }}" aria-labelledby="generation-progress-title">{{ generation_status.percent }}%</progress>
+          <span id="generation-percent">{{ generation_status.percent }}%</span>
+        </div>
+        <ol id="generation-events" class="progress-events">
+          {% for event in generation_status.events %}
+          <li><strong>{{ event.stage }}</strong> — {{ event.message }}</li>
+          {% endfor %}
+        </ol>
+        <p id="generation-error" class="error" role="alert" hidden></p>
+        <figure id="transient-artwork" class="transient-preview" {% if not generation_status.preview_available %}hidden{% endif %}>
+          <img
+            id="transient-artwork-image"
+            src="{{ url_for('generation_preview', project_id=project.id) }}?job_id={{ generation_status.job_id }}"
+            alt="Newly generated artwork preview"
+          >
+          <figcaption>New artwork preview — the project is still being prepared.</figcaption>
+        </figure>
+        <noscript>
+          <p class="notice">JavaScript is disabled. This page refreshes while generation runs; your previous assets remain available until completion.</p>
+        </noscript>
+      </section>
+
+      <form
+        class="card project-form"
+        method="post"
+        action="{{ url_for('generate_project', project_id=project.id) }}"
+        data-generation-form
+        data-status-url="{{ url_for('generation_status', project_id=project.id) }}"
+        data-preview-url="{{ url_for('generation_preview', project_id=project.id) }}"
+        data-project-url="{{ url_for('project', project_id=project.id) }}"
+      >
+        <label>Scene prompt<textarea name="prompt" rows="4" required {% if generation_status.active %}disabled{% endif %}>{{ project.prompt }}</textarea></label>
+        <p class="hint">Insert a reference:
+          {% for character in characters %}<button class="token-button" type="button" data-token="{{ character.name }}" {% if generation_status.active %}disabled{% endif %}>[{{ character.name }}]</button>{% else %}none saved{% endfor %}
+        </p>
+        <label>Style<input name="style" value="{{ project.style }}" {% if generation_status.active %}disabled{% endif %}></label>
+        <div class="form-grid">
+          <label>Artwork width (mm)<input name="width_mm" type="number" min="0.1" step="0.1" value="{{ project.settings.width_mm }}" required data-artwork-dimension {% if generation_status.active %}disabled{% endif %}></label>
+          <label>Artwork height (mm)<input name="height_mm" type="number" min="0.1" step="0.1" value="{{ project.settings.height_mm }}" required data-artwork-dimension {% if generation_status.active %}disabled{% endif %}></label>
+        </div>
+        {% if project.project_type == "keychain" %}<p class="hint" data-keychain-dimensions data-dimensions-url="{{ url_for('keychain_dimensions') }}" data-finished-width-mm="{{ keychain_dimensions.width }}" data-finished-height-mm="{{ keychain_dimensions.height }}">Artwork dimensions are exact. Finished size: {{ keychain_dimensions.width|round(1) }} × {{ keychain_dimensions.height|round(1) }} mm (tab extension {{ keychain_dimensions.extension|round(1) }} mm).</p>{% endif %}
+        <fieldset><legend>Contour (adjusting this never calls Azure)</legend>
+          <div class="form-grid">
+            <label>Simplification<input name="simplify_tolerance" type="number" min="0" max="1" step="0.001" value="{{ project.settings.simplify_tolerance }}" {% if generation_status.active %}disabled{% endif %}></label>
+            <label>Padding<input name="padding" type="number" min="0" max="1" step="0.001" value="{{ project.settings.padding }}" {% if generation_status.active %}disabled{% endif %}></label>
+          </div>
+        </fieldset>
+        {% if project.project_type == "keychain" %}
+        <div class="form-grid">
+          <label>Hole diameter (mm)<input name="hole_diameter_mm" type="number" min="0.1" max="{{ keychain_limits.hole }}" step="0.1" value="{{ project.settings.hole_diameter_mm }}" {% if generation_status.active %}disabled{% endif %}></label>
+          <label>Safe web around hole (mm)<input name="safe_web_mm" type="number" min="0" max="{{ keychain_limits.web }}" step="0.1" value="{{ project.settings.safe_web_mm|default(2) }}" {% if generation_status.active %}disabled{% endif %}></label>
+        </div>
+        {% else %}
+        <div class="form-grid">
+          <label>Cardboard thickness (mm)<input name="thickness_mm" type="number" min="0.1" step="0.1" value="{{ project.settings.thickness_mm }}" {% if generation_status.active %}disabled{% endif %}></label>
+          <label>Fit allowance (mm)<input name="fit_allowance_mm" type="number" min="0" step="0.1" value="{{ project.settings.fit_allowance_mm }}" {% if generation_status.active %}disabled{% endif %}></label>
+        </div>
+        <label>Stand count<select name="stand_count" {% if generation_status.active %}disabled{% endif %}><option value="auto" {% if project.settings.stand_count is none %}selected{% endif %}>Auto</option><option value="1" {% if project.settings.stand_count == 1 %}selected{% endif %}>1</option><option value="2" {% if project.settings.stand_count == 2 %}selected{% endif %}>2</option></select></label>
+        {% endif %}
+        <input type="hidden" name="isolation_mode" value="{{ project.settings.isolation_mode }}" {% if generation_status.active %}disabled{% endif %}>
+        <button type="submit" data-generation-submit {% if generation_status.state in ["queued", "running"] %}disabled{% endif %}>{% if has_result %}Generate new artwork{% else %}Generate artwork{% endif %}</button>
+        {% if has_result %}<button formaction="{{ url_for('adjust_contour', project_id=project.id) }}" type="submit" class="secondary" data-rebuild-submit {% if generation_status.active %}disabled{% endif %}>Rebuild contour only</button>{% endif %}
+      </form>
+
+      {% if has_result %}
+      <section class="results card">
+        <h2>Preview</h2>
+        <div class="preview-grid">
+          <figure><img src="{{ url_for('project_artwork', project_id=project.id) }}" alt="Generated isolated artwork"><figcaption>Artwork</figcaption></figure>
+          <figure><img src="{{ url_for('project_preview', project_id=project.id) }}" alt="A4 cut template preview"><figcaption>Measured A4 template — finished cut bounds at 100%</figcaption></figure>
+        </div>
+        <a class="button" href="{{ url_for('project_pdf', project_id=project.id) }}">Download print-ready PDF</a>
+      </section>
+      {% endif %}
+      <form class="danger-zone" method="post" action="{{ url_for('delete_project', project_id=project.id) }}" data-confirm="Delete this saved project? This cannot be undone.">
+        <button type="submit" class="danger">Delete project</button>
+      </form>
+    </main>
+  </body>
+</html>

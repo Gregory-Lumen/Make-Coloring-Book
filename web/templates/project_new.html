@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <script src="{{ url_for('static', path='app.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <p class="eyebrow"><a href="/">ChompSaw</a> / new project</p>
+      <section class="hero compact">
+        <h1>{{ title }}</h1>
+        <p class="intro">Choose a measured product and describe one isolated scene.</p>
+      </section>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <section class="source-grid">
+        <form class="card project-form" method="post" action="{{ url_for('create_project') }}">
+          <h2>Keychain</h2>
+          <p>Start with an image source, then choose artwork and geometry one step at a time.</p>
+          <input type="hidden" name="project_type" value="keychain">
+          <input type="hidden" name="prompt" value="New keychain artwork">
+          <input type="hidden" name="style" value="bold black-and-white coloring-book line art">
+          <input type="hidden" name="width_mm" value="50">
+          <input type="hidden" name="height_mm" value="50">
+          <input type="hidden" name="simplify_tolerance" value="0.002">
+          <input type="hidden" name="padding" value="0">
+          <input type="hidden" name="hole_diameter_mm" value="6">
+          <input type="hidden" name="safe_web_mm" value="2">
+          <button type="submit">Start keychain workflow</button>
+        </form>
+        <form class="card project-form" method="post" action="{{ url_for('create_project') }}">
+          <h2>Standee</h2>
+          <input type="hidden" name="project_type" value="standee">
+          <label>Scene prompt
+            <textarea name="prompt" rows="5" required placeholder="[Fairy] and [Dragon] sharing a picnic, or a sunny meadow with no characters."></textarea>
+          </label>
+          <p class="hint">Character references: {% if characters %}{% for character in characters %}<button class="token-button" type="button" data-token="{{ character.name }}">[{{ character.name }}]</button>{% endfor %}{% else %}none saved yet — <a href="{{ url_for('characters') }}">create/import one</a>.{% endif %}</p>
+          <label>Style (optional)<input name="style" value="bold black-and-white coloring-book line art"></label>
+          <div class="form-grid">
+            <label>Artwork width (mm)<input name="width_mm" type="number" min="0.1" step="0.1" value="50" required></label>
+            <label>Artwork height (mm)<input name="height_mm" type="number" min="0.1" step="0.1" value="50" required></label>
+          </div>
+          <fieldset><legend>Contour</legend>
+            <div class="form-grid">
+              <label>Simplification (0–1)<input name="simplify_tolerance" type="number" min="0" max="1" step="0.001" value="0.002"></label>
+              <label>Padding (0–1)<input name="padding" type="number" min="0" max="1" step="0.001" value="0"></label>
+            </div>
+          </fieldset>
+          <div class="form-grid">
+            <label>Cardboard thickness (mm)<input name="thickness_mm" type="number" min="0.1" step="0.1" value="3"></label>
+            <label>Fit allowance (mm)<input name="fit_allowance_mm" type="number" min="0" step="0.1" value="1"></label>
+          </div>
+          <label>Stand count
+            <select name="stand_count"><option value="auto">Auto</option><option value="1">1</option><option value="2">2</option></select>
+          </label>
+          <button type="submit">Create standee</button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

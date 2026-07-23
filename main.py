@@ -56,7 +56,7 @@ def _save_manifest(output_dir: Path, manifest: dict) -> None:
 
 def run_text_only(spec_path: Path, output_dir: Path) -> None:
     book = parse_spec(spec_path.read_text(encoding="utf-8"))
-    client = ImageClient()
+    client = ImageClient(background="opaque")
     cmap = book.character_map()
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -78,7 +78,7 @@ def run_text_only(spec_path: Path, output_dir: Path) -> None:
 
 def run_reference(spec_path: Path, output_dir: Path) -> None:
     book = parse_spec(spec_path.read_text(encoding="utf-8"))
-    client = ImageClient()
+    client = ImageClient(background="opaque")
     cmap = book.character_map()
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -162,7 +162,7 @@ def _enrich_character_descriptions(
 
 def run_enriched(spec_path: Path, output_dir: Path) -> None:
     book = parse_spec(spec_path.read_text(encoding="utf-8"))
-    image_client = ImageClient()
+    image_client = ImageClient(background="opaque")
     vision_client = VisionClient()
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -245,7 +245,13 @@ def compile_pdf(output_dir: Path) -> Path:
 
     images: list[Image.Image] = []
     for pf in page_files:
-        img = Image.open(pf).convert("RGB")
+        with Image.open(pf) as source:
+            if source.mode in {"RGBA", "LA"}:
+                rgba = source.convert("RGBA")
+                white = Image.new("RGBA", rgba.size, "white")
+                img = Image.alpha_composite(white, rgba).convert("RGB")
+            else:
+                img = source.convert("RGB")
         # Rotate landscape images CCW so everything is portrait
         if img.width > img.height:
             img = img.rotate(90, expand=True)

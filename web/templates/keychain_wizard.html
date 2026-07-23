@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if generation_status.active %}<meta http-equiv="refresh" content="5">{% endif %}
+    <title>Keychain workflow</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <script src="{{ url_for('static', path='app.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <p class="eyebrow"><a href="/">ChompSaw</a> / keychain workflow</p>
+      <section class="hero compact">
+        <h1>{{ project.prompt or "New keychain" }}</h1>
+        <p class="intro">Choose artwork, size the keychain, review its boundary, then print.</p>
+      </section>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+      <nav class="wizard-steps" aria-label="Keychain workflow">
+        {% for number, label in [(1, "Image source"), (2, "Artwork"), (3, "Geometry"), (4, "Boundary"), (5, "Finalize")] %}
+          {% if number < 3 or project.assets %}
+          <a class="wizard-step{% if step == number %} active{% endif %}" href="{{ url_for('project', project_id=project.id) }}?step={{ number }}"><span>{{ number }}</span>{{ label }}</a>
+          {% else %}
+          <span class="wizard-step disabled"><span>{{ number }}</span>{{ label }}</span>
+          {% endif %}
+        {% endfor %}
+      </nav>
+
+      {% if step == 1 %}
+      <section class="card">
+        <h2>Step 1: Choose an image source</h2>
+        <div class="source-grid">
+          <article class="source-card">
+            <h3>Generate new artwork</h3>
+            <p>Create as many candidates as you need, with optional reference characters.</p>
+            <a class="button" href="{{ url_for('project', project_id=project.id) }}?step=2">Generate new</a>
+          </article>
+          <article class="source-card">
+            <h3>Use an existing image</h3>
+            <form method="post" action="{{ url_for('upload_project_artwork', project_id=project.id) }}" enctype="multipart/form-data">
+              <label>Image file<input type="file" name="artwork" accept="image/png,image/jpeg,image/webp" required></label>
+              <button type="submit">Upload image</button>
+            </form>
+            {% if reusable_projects %}
+            <form method="post" action="{{ url_for('reuse_project_artwork', project_id=project.id) }}">
+              <label>Or reuse saved artwork
+                <select name="source_project_id" required>
+                  {% for source in reusable_projects %}<option value="{{ source.id }}">{{ (source.prompt or source.id)|truncate(80) }}</option>{% endfor %}
+                </select>
+              </label>
+              <button type="submit" class="secondary">Use saved artwork</button>
+            </form>
+            {% endif %}
+          </article>
+        </div>
+      </section>
+      {% elif step == 2 %}
+      {% if resolution_error %}<p class="error" role="alert">Prompt error: {{ resolution_error }}</p>
+      {% elif resolved %}<p class="success">Resolved characters: {% for character in resolved %}<strong>{{ character.name }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+      {% elif not generation_status.active %}<p class="muted">Resolved characters: none (zero-character scene).</p>{% endif %}
+      <section
+        id="generation-progress"
+        class="card progress-panel"
+        data-status-url="{{ url_for('generation_status', project_id=project.id) }}"
+        data-preview-url="{{ url_for('generation_preview', project_id=project.id) }}"
+        data-active="{{ 'true' if generation_status.active else 'false' }}"
+        {% if not generation_status.active and generation_status.state not in ["failed", "cancelled"] %}hidden{% endif %}
+      >
+        <h2>Generation progress</h2>
+        <p id="generation-message" role="status">{{ generation_status.message }}</p>
+        <div class="progress-row">
+          <progress id="generation-bar" max="100" value="{{ generation_status.percent }}"></progress>
+          <span id="generation-percent">{{ generation_status.percent }}%</span>
+        </div>
+        <ol id="generation-events" class="progress-events"></ol>
+        <p id="generation-error" class="error" role="alert" hidden></p>
+        <figure id="transient-artwork" class="transient-preview" hidden>
+          <img id="transient-artwork-image" alt="New artwork candidate">
+        </figure>
+        <noscript><p class="notice">JavaScript is disabled. This page refreshes while generation runs.</p></noscript>
+      </section>
+      <form
+        class="card"
+        method="post"
+        action="{{ url_for('generate_project', project_id=project.id) }}"
+        data-generation-form
+        data-status-url="{{ url_for('generation_status', project_id=project.id) }}"
+        data-preview-url="{{ url_for('generation_preview', project_id=project.id) }}"
+        data-project-url="{{ url_for('project', project_id=project.id) }}?step=2"
+      >
+        <h2>Step 2: Generate and choose artwork</h2>
+        <label>Scene prompt<textarea name="prompt" rows="4" required>{{ project.prompt }}</textarea></label>
+        <p class="hint">Insert a reference:
+          {% for character in characters %}<button class="token-button" type="button" data-token="{{ character.name }}">[{{ character.name }}]</button>{% else %}none saved{% endfor %}
+        </p>
+        <label>Style<input type="text" name="style" value="{{ project.style }}" required></label>
+        <button type="submit" {% if generation_status.active %}disabled{% endif %}>Generate candidate</button>
+      </form>
+      {% if artwork_candidates %}
+      <section class="card">
+        <h2>Artwork candidates</h2>
+        <div class="candidate-grid">
+          {% for candidate in artwork_candidates %}
+          <article class="candidate-card{% if candidate.active %} active{% endif %}">
+            <img src="{{ url_for('project_artwork_candidate', project_id=project.id, generation=candidate.generation) }}" alt="Artwork candidate">
+            {% if candidate.active %}<strong>Selected</strong>
+            {% else %}
+            <form method="post" action="{{ url_for('select_project_artwork_candidate', project_id=project.id, generation=candidate.generation) }}">
+              <button type="submit">Use this artwork</button>
+            </form>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+        <a class="button" href="{{ url_for('project', project_id=project.id) }}?step=3">Continue to geometry</a>
+      </section>
+      {% endif %}
+      {% elif step == 3 %}
+      <form class="card" method="post" action="{{ url_for('update_keychain_geometry', project_id=project.id) }}">
+        <h2>Step 3: Set keychain geometry</h2>
+        <p>Changing geometry rebuilds from the selected artwork and never generates a new image.</p>
+        <div class="form-grid">
+          <label>Artwork width (mm)<input name="width_mm" type="number" min="0.1" step="0.1" value="{{ project.settings.width_mm }}" required></label>
+          <label>Artwork height (mm)<input name="height_mm" type="number" min="0.1" step="0.1" value="{{ project.settings.height_mm }}" required></label>
+          <label>Hole diameter (mm)<input name="hole_diameter_mm" type="number" min="0.1" max="{{ keychain_limits.hole }}" step="0.1" value="{{ project.settings.hole_diameter_mm }}" required></label>
+          <label>Safe web around hole (mm)<input name="safe_web_mm" type="number" min="0" max="{{ keychain_limits.web }}" step="0.1" value="{{ project.settings.safe_web_mm|default(2) }}" required></label>
+        </div>
+        <p class="hint" data-keychain-dimensions data-dimensions-url="{{ url_for('keychain_dimensions') }}">Artwork dimensions are exact. The finished keychain adds a rounded punch tab.</p>
+        <button type="submit">Generate boundary</button>
+      </form>
+      {% elif step == 4 %}
+      <section class="card">
+        <h2>Step 4: Review the cut boundary</h2>
+        <div class="preview-frame"><img src="{{ url_for('project_preview', project_id=project.id) }}?generation={{ project.generation }}" alt="Artwork with cut boundary"></div>
+        <div class="actions">
+          <a class="button secondary" href="{{ url_for('project', project_id=project.id) }}?step=3">Adjust geometry</a>
+          <a class="button" href="{{ url_for('project', project_id=project.id) }}?step=5">Finalize</a>
+        </div>
+      </section>
+      {% elif step == 5 %}
+      <section class="card">
+        <h2>Step 5: Print and cut</h2>
+        <p>This project remains editable. Return to any earlier step without losing artwork candidates.</p>
+        <div class="preview-frame"><img src="{{ url_for('project_preview', project_id=project.id) }}?generation={{ project.generation }}" alt="Final printable keychain"></div>
+        <div class="actions">
+          <a class="button" href="{{ url_for('project_pdf', project_id=project.id) }}">Download PDF</a>
+          <a class="button secondary" href="{{ url_for('project', project_id=project.id) }}?step=3">Resize keychain</a>
+        </div>
+      </section>
+      {% endif %}
+      <form class="danger-zone" method="post" action="{{ url_for('delete_project', project_id=project.id) }}" data-confirm="Delete this saved project? This cannot be undone.">
+        <button type="submit" class="danger">Delete project</button>
+      </form>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+  </head>
+  <body>
+    <main class="shell">
+      <p class="eyebrow"><a href="/">ChompSaw</a> / reusable identities</p>
+      <section class="hero compact" aria-labelledby="page-title">
+        <h1 id="page-title">{{ title }}</h1>
+        <p class="intro">Create a character once, then reference it in prompts as <code>[Name]</code>.</p>
+      </section>
+
+      {% if error %}
+      <p class="error" role="alert">{{ error }}</p>
+      {% endif %}
+
+      <section class="card" aria-labelledby="create-title">
+        <h2 id="create-title">Create a character</h2>
+        <form method="post" action="{{ url_for('create_character') }}">
+          <label>Name <input name="name" required></label>
+          <label>Original description <textarea name="description" required></textarea></label>
+          <label>Canonical PNG path (optional) <input name="reference_path" placeholder="C:\path\to\reference.png"></label>
+          <label>Enriched identity (optional) <textarea name="enriched_description"></textarea></label>
+          <button type="submit">Save character</button>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="import-title">
+        <h2 id="import-title">Import a generated reference</h2>
+        <p class="muted">Point to an output folder containing <code>refs/&lt;Name&gt;.png</code>.</p>
+        <form method="post" action="{{ url_for('import_character') }}">
+          <label>Output folder or refs folder <input name="source_dir" required></label>
+          <label>Name <input name="name" placeholder="inferred when there is one PNG"></label>
+          <label>Original description <textarea name="description" required></textarea></label>
+          <button type="submit">Import character</button>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="list-title">
+        <h2 id="list-title">Saved characters</h2>
+        {% if characters %}
+        <ul class="character-list">
+          {% for character in characters %}
+          <li>
+            <strong>{{ character.name }}</strong>
+            <span>{{ character.description }}</span>
+            <span class="status">{{ character.identity_status }}</span>
+            {% if character.identity_status != "Ready" %}
+            <form method="post" action="{{ url_for('repair_character_identity', identifier=character.id) }}">
+              <button type="submit">Generate identity</button>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted">No characters yet.</p>
+        {% endif %}
+      </section>
+    </main>
+  </body>
+</html>
